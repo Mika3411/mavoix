@@ -1096,8 +1096,11 @@ function shouldRestoreAPreposition(value: string, offset: number) {
   return A_PREPOSITION_PREVIOUS_WORDS.has(previousWord);
 }
 
-function restoreMissingFrenchAccents(value: string) {
-  const wordCorrected = value.replace(/[a-zA-ZÀ-ÿ]+/g, (word) => {
+function restoreMissingFrenchAccents(value: string, includeFinalWord = true) {
+  const wordCorrected = value.replace(/[a-zA-ZÀ-ÿ]+/g, (word, offset: number, source: string) => {
+    // A word touching the end of the text may still be being typed:
+    // "éte" must not become "été" before the user finishes "éteint".
+    if (!includeFinalWord && offset + word.length === source.length) return word;
     const replacement = FRENCH_ACCENT_REPLACEMENTS[normalizeLookup(word)];
     return replacement ? matchWordCase(word, replacement) : word;
   });
@@ -1338,7 +1341,9 @@ function protectAddressTextSegments(value: string) {
 
 function normalizeSmartSpacing(value: string) {
   return value
-    .replace(/[ \t]+([,;:.!?])/g, "$1")
+    .replace(/[ \t]+([,;.!?])/g, "$1")
+    // French typography: a space before ":" (but not in times like 14:30).
+    .replace(/([^\s\d:])[ \t]*:/g, "$1 :")
     .replace(/([,;:.!?])(?=[^\s,;:.!?])/g, "$1 ")
     .replace(/ {2,}/g, " ")
     .replace(/\n{3,}/g, "\n\n");
@@ -1388,7 +1393,8 @@ export function formatTextSmart(value: string, options: FormatTextSmartOptions =
             expandFrenchAbbreviations(normalizedSpacing, abbreviationOptions)
           )
         )
-      )
+      ),
+      options.previousValue === undefined || Boolean(options.expandFinalAbbreviation)
     )
   )
     .replace(/(^\s*\w|[\.\!\?]\s*\w|\n\s*\w)/g, (c) => c.toUpperCase());

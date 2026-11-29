@@ -84,7 +84,7 @@ describe("text formatting", () => {
       "https://www.blablabla.com"
     );
     expect(formatTextSmart("mon mail:thorez.m@hotmail.fr,merci")).toBe(
-      "Mon mail: thorez.m@hotmail.fr, merci"
+      "Mon mail : thorez.m@hotmail.fr, merci"
     );
     expect(formatTextSmart("va sur https://www.blablabla.com,merci")).toBe(
       "Va sur https://www.blablabla.com, merci"
@@ -198,5 +198,52 @@ describe("text formatting", () => {
       custom: { chev: "cheval" },
       plurals: {},
     });
+  });
+});
+
+describe("accent restoration while typing", () => {
+  function typeChars(input: string) {
+    let text = "";
+    for (const ch of input) {
+      const next = text + ch;
+      text = formatTextSmartWithSelection(next, next.length, next.length, { previousValue: text }).text;
+    }
+    return text;
+  }
+
+  it("does not accent a word that is still being typed", () => {
+    expect(typeChars("il est éteint ")).toBe("Il est éteint ");
+    expect(typeChars("éteinte ")).toBe("éteinte ");
+  });
+
+  it("still restores accents once the word is finished", () => {
+    expect(typeChars("il a ete malade ")).toBe("Il a été malade ");
+    expect(normalizeTextFormatting("il a ete")).toBe("Il a été");
+  });
+});
+
+describe("space before colon", () => {
+  function typeChars(input: string) {
+    let text = "";
+    let cursor = 0;
+    for (const ch of input) {
+      const next = text.slice(0, cursor) + ch + text.slice(cursor);
+      const result = formatTextSmartWithSelection(next, cursor + 1, cursor + 1, { previousValue: text });
+      text = result.text;
+      cursor = result.selectionStart;
+    }
+    return { text, cursor };
+  }
+
+  it("adds a space before a typed colon", () => {
+    expect(typeChars("voici la liste: pain").text).toBe("Voici la liste : pain");
+    expect(typeChars("voici la liste : pain").text).toBe("Voici la liste : pain");
+    const typed = typeChars("note:");
+    expect(typed.text).toBe("Note :");
+    expect(typed.cursor).toBe(typed.text.length);
+  });
+
+  it("keeps the comma and full stop without a space before them", () => {
+    expect(formatTextSmart("bonjour , ça va .")).toBe("Bonjour, ça va.");
   });
 });
