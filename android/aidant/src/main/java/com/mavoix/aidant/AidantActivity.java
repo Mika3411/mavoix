@@ -30,6 +30,7 @@ import android.os.Vibrator;
 import android.provider.Settings;
 import android.text.InputType;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.ViewGroup;
@@ -158,6 +159,7 @@ public class AidantActivity extends Activity {
   private boolean isRefreshingPatientAidantUi;
   private boolean isTestingAlarmSound;
   private boolean patientAlertSending;
+  private final PedalShortcut pedalShortcut = new PedalShortcut();
   private boolean roleChoiceVisible;
 
   private volatile boolean shouldListenMessages;
@@ -169,6 +171,16 @@ public class AidantActivity extends Activity {
   private String selectedConnectionId = "";
   private String currentSection = "connexion";
   private PatientProfileStore.Profile patientProfile;
+  private PedalPairingClient pedalPairing;
+  private TextView pedalPairingStatus, pedalPairingCode;
+  private Button pedalPairingButton, pedalPairingDisconnect;
+  private final android.os.Handler pedalPairingHandler = new android.os.Handler(android.os.Looper.getMainLooper());
+  private final Runnable pedalPairingSync = new Runnable() {
+    @Override public void run() {
+      if (pedalPairing != null && AlertContract.ROLE_PATIENT.equals(currentRole)) syncPedalProfile();
+      pedalPairingHandler.postDelayed(this, 30000);
+    }
+  };
 
   @Override
   protected void onCreate(Bundle savedInstanceState) {
@@ -177,6 +189,8 @@ public class AidantActivity extends Activity {
     currentRole = readSavedRole();
     patientProfile = PatientProfileStore.readOrCreate(prefs);
     createMessageNotificationChannel();
+    pedalPairing = new PedalPairingClient(prefs);
+    pedalPairingHandler.postDelayed(pedalPairingSync, 30000);
     textToSpeech = new TextToSpeech(this, status -> {
       textToSpeechReady = status == TextToSpeech.SUCCESS;
       if (textToSpeechReady) {
@@ -583,6 +597,34 @@ public class AidantActivity extends Activity {
     TextView intro = infoText();
     intro.setText("Ce telephone cree son propre lien patient. L'aidant installe cette meme application, choisit Aidant, puis ouvre ou colle le lien.");
     panel.addView(intro, matchWrap());
+
+    panel.addView(sectionTitle("Mon programmateur de pédales"), spacedParams(0, dp(18), 0, dp(8)));
+    TextView pairingIntro = infoText();
+    pairingIntro.setText("Un seul code permet au programmateur de retrouver les auxiliaires de ce profil et de suivre leurs modifications.");
+    panel.addView(pairingIntro, matchWrap());
+    pedalPairingButton = button("Lier mon programmateur", v -> {
+      pedalPairingButton.setEnabled(false); pedalPairingDisconnect.setEnabled(false);
+      pedalPairingStatus.setText("Création du code…"); pedalPairingCode.setText("");
+      pedalPairing.update(true, (code, message) -> {
+        pedalPairingButton.setEnabled(true); pedalPairingDisconnect.setEnabled(true);
+        pedalPairingCode.setText(code); pedalPairingStatus.setText(message);
+        if (!code.isEmpty()) pedalPairingHandler.postDelayed(() -> {
+          if (code.contentEquals(pedalPairingCode.getText())) pedalPairingCode.setText("");
+        }, 600000);
+      });
+    });
+    panel.addView(pedalPairingButton, matchWrap());
+    pedalPairingCode = infoText(); pedalPairingCode.setTextSize(26); pedalPairingCode.setTextIsSelectable(true);
+    panel.addView(pedalPairingCode, matchWrap());
+    pedalPairingStatus = infoText(); panel.addView(pedalPairingStatus, matchWrap());
+    pedalPairingDisconnect = button("Déconnecter les programmateurs", v -> {
+      pedalPairingButton.setEnabled(false); pedalPairingDisconnect.setEnabled(false);
+      pedalPairing.revoke((code, message) -> {
+        pedalPairingButton.setEnabled(true); pedalPairingDisconnect.setEnabled(true);
+        pedalPairingCode.setText(""); pedalPairingStatus.setText(message);
+      });
+    });
+    panel.addView(pedalPairingDisconnect, matchWrap());
 
     TextView aidantsTitle = sectionTitle("Aidants");
     panel.addView(aidantsTitle, spacedParams(0, dp(18), 0, dp(8)));
@@ -1566,6 +1608,13 @@ public class AidantActivity extends Activity {
     updatePatientConnectionStatus();
     renderPatientAidantUi();
     renderPatientMessages();
+    syncPedalProfile();
+  }
+
+  private void syncPedalProfile() {
+    if (pedalPairing != null) pedalPairing.update(false, (code, message) -> {
+      if (pedalPairingStatus != null && pedalPairingCode.getText().length() == 0) pedalPairingStatus.setText(message);
+    });
   }
 
   private void copyPatientLink() {
@@ -2946,13 +2995,33 @@ public class AidantActivity extends Activity {
   }
 
   private void sendPatientAlert() {
-    if (patientAlertSending) return;
+    sendPatientAlert(PatientProfileStore.readOrCreate(prefs));
+  }
 
-    patientProfile = PatientProfileStore.readOrCreate(prefs);
+  @Override
+  public boolean dispatchKeyEvent(KeyEvent event) {
+    int key = PedalShortcut.functionKey(event.getKeyCode());
+    if (event.getAction() == KeyEvent.ACTION_UP && pedalShortcut.up(key)) return true;
+    if (!isPatientRole() || roleChoiceVisible || key == 0 || !event.isCtrlPressed() || !event.isAltPressed() || !event.isShiftPressed() || event.isMetaPressed())
+      return super.dispatchKeyEvent(event);
+    if (event.getAction() == KeyEvent.ACTION_DOWN && pedalShortcut.down(key, event.getRepeatCount(), android.os.SystemClock.uptimeMillis())) {
+      PatientProfileStore.AidantLink aidant = PatientProfileStore.aidantForPedal(prefs, key);
+      if (aidant == null) showCenterMessage("Aucun auxiliaire associé");
+      else sendPatientAlert(PatientProfileStore.profileForAidant(prefs, aidant));
+    }
+    return true;
+  }
+
+  @Override
+  public void onWindowFocusChanged(boolean focused) {
+    super.onWindowFocusChanged(focused);
+    if (!focused) pedalShortcut.clear();
+  }
+
+  private void sendPatientAlert(PatientProfileStore.Profile profile) {
+    if (patientAlertSending || profile == null) return;
     patientAlertSending = true;
     updatePatientCallButton();
-
-    PatientProfileStore.Profile profile = patientProfile;
     messageExecutor.execute(() -> postPatientAlert(profile));
   }
 
@@ -3462,6 +3531,8 @@ public class AidantActivity extends Activity {
 
   @Override
   protected void onDestroy() {
+    pedalPairingHandler.removeCallbacksAndMessages(null);
+    if (pedalPairing != null) pedalPairing.close();
     shouldListenMessages = false;
     disconnectMessages();
     if (textToSpeech != null) {

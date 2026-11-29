@@ -46,6 +46,7 @@ export type CaregiverAlertLink = {
   channel: string;
   accessKey?: string;
   enabled: boolean;
+  pedalKey?: number;
 };
 
 export type CaregiverAlertTarget = CaregiverAlertLink & {
@@ -95,6 +96,7 @@ export type Profile = {
   emergencyContacts?: EmergencyContact[];
   pinProtection?: PinProtection;
   caregiverAlertLinks?: CaregiverAlertLink[];
+  caregiverPedalReservedKeys?: number[];
   selectedCaregiverAlertLinkId?: string;
 };
 

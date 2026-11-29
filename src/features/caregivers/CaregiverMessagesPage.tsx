@@ -9,6 +9,8 @@ import {
 } from "./caregiverMessages";
 import { deletePreviousGrapheme } from "../../utils/textEditing";
 import { formatTextSmartWithSelection } from "../dictionary/textFormatting";
+import { AbbreviationSuggestions } from "../dictionary/AbbreviationSuggestionBar";
+import { insertAbbreviationSuggestion } from "../dictionary/abbreviationSuggestions";
 import type {
   CaregiverAlertTarget as ProfileCaregiverAlertTarget,
   Profile,
@@ -389,6 +391,8 @@ export default function CaregiverMessagesPage(props: CaregiverMessagesPageProps)
   const virtualKeyboardDeleteRepeatStartedRef = React.useRef(false);
   const virtualKeyboardSuppressClickRef = React.useRef("");
   const virtualKeyboardHoveredVariantRef = React.useRef("");
+  const [abbreviationSelection, setAbbreviationSelection] = React.useState({ start: text.length, end: text.length });
+
   const [isVirtualKeyboardOpen, setIsVirtualKeyboardOpen] =
     React.useState(false);
   const [isVirtualKeyboardShiftActive, setIsVirtualKeyboardShiftActive] =
@@ -528,6 +532,17 @@ export default function CaregiverMessagesPage(props: CaregiverMessagesPageProps)
     ? connectedCaregivers[selectedCaregiver.channel] || 0
     : 0;
 
+  React.useLayoutEffect(() => {
+    const textarea = messageTextareaRef.current;
+    if (!textarea) return;
+    if (!selectedMessages.length) {
+      textarea.style.height = "100%";
+      return;
+    }
+    textarea.style.height = "0px";
+    textarea.style.height = `${Math.max(88, Math.min(textarea.scrollHeight, 180))}px`;
+  }, [text, selectedMessages.length, selectedCaregiver?.channel]);
+
   React.useEffect(() => {
     markCaregiverMessagesRead?.(
       caregiverTargets.map((target) => target.channel)
@@ -604,6 +619,7 @@ export default function CaregiverMessagesPage(props: CaregiverMessagesPageProps)
 
     setText(formattedInput.text);
     currentTextRef.current = formattedInput.text;
+    setAbbreviationSelection({ start: formattedInput.selectionStart, end: formattedInput.selectionEnd });
     focusMessageTextarea(
       formattedInput.selectionStart,
       formattedInput.selectionEnd
@@ -623,6 +639,7 @@ export default function CaregiverMessagesPage(props: CaregiverMessagesPageProps)
 
     setText(formattedInput.text);
     currentTextRef.current = formattedInput.text;
+    setAbbreviationSelection({ start: formattedInput.selectionStart, end: formattedInput.selectionEnd });
 
     if (
       formattedInput.text !== value ||
@@ -634,6 +651,13 @@ export default function CaregiverMessagesPage(props: CaregiverMessagesPageProps)
         formattedInput.selectionEnd
       );
     }
+  }
+
+  function chooseAbbreviation(abbreviation: string) {
+    const insertion = insertAbbreviationSuggestion(
+      currentTextRef.current, abbreviationSelection.start, abbreviationSelection.end, abbreviation
+    );
+    if (insertion) applyMessageTextInput(insertion.text, insertion.cursor, insertion.cursor);
   }
 
   function insertVirtualKeyboardText(value: string) {
@@ -1127,25 +1151,27 @@ export default function CaregiverMessagesPage(props: CaregiverMessagesPageProps)
               </div>
 
               <div
-                ref={messageListRef}
+                role="region"
+                aria-label={`Conversation avec ${selectedCaregiver?.name || "l’aidant"}`}
                 style={{
-                  minHeight: 260,
-                  maxHeight: 420,
-                  overflowY: "auto",
-                  display: "grid",
-                  alignContent: "start",
-                  gap: 10,
-                  padding: 12,
+                  height: selectedMessages.length ? (isKeyboardCompactLayout ? 320 : 380) : 260,
+                  minWidth: 0,
+                  overflow: "hidden",
+                  display: "flex",
+                  flexDirection: "column",
                   borderRadius: 18,
                   background: "rgba(0,0,0,0.16)",
                   border: "1px solid rgba(255,255,255,0.08)",
                 }}
               >
-                {selectedMessages.length === 0 ? (
-                  <div style={{ ...styles.emptyText, margin: 0 }}>
-                    Aucun message avec cet aidant.
-                  </div>
-                ) : (
+                {selectedMessages.length > 0 && (
+                  <div
+                    ref={messageListRef}
+                    role="log"
+                    aria-label="Messages échangés"
+                    style={{ flex: "1 1 0%", minHeight: 0, overflowY: "auto", display: "grid", alignContent: "start", gap: 10, padding: 12 }}
+                  >
+                  {
                   selectedMessages.map((message) => {
                     const isUser = message.senderRole === "user";
                     return (
@@ -1209,20 +1235,34 @@ export default function CaregiverMessagesPage(props: CaregiverMessagesPageProps)
                         )}
                       </div>
                     );
-                  })
+                  })}
+                  </div>
                 )}
+                <textarea
+                  ref={messageTextareaRef}
+                  aria-label="Message à envoyer"
+                  value={text}
+                  onChange={handleMessageTextAreaChange}
+                  onSelect={(event) => setAbbreviationSelection({ start: event.currentTarget.selectionStart, end: event.currentTarget.selectionEnd })}
+                  style={{
+                    ...styles.textarea,
+                    width: "100%",
+                    height: selectedMessages.length ? 88 : "100%",
+                    minHeight: 0,
+                    flexShrink: 0,
+                    boxSizing: "border-box",
+                    margin: 0,
+                    padding: "14px 16px",
+                    resize: "none",
+                    overflowY: "auto",
+                    border: 0,
+                    borderTop: selectedMessages.length ? "1px solid rgba(255,255,255,0.12)" : undefined,
+                    borderRadius: 0,
+                    background: "transparent",
+                  }}
+                  placeholder="Écrire un message..."
+                />
               </div>
-            </div>
-
-            <div style={{ ...styles.formGroup, marginTop: 16 }}>
-              <label style={styles.label}>Message</label>
-              <textarea
-                ref={messageTextareaRef}
-                value={text}
-                onChange={handleMessageTextAreaChange}
-                style={styles.textarea}
-                placeholder="Écrire ici..."
-              />
             </div>
 
             <div
@@ -1331,6 +1371,7 @@ export default function CaregiverMessagesPage(props: CaregiverMessagesPageProps)
                   gap: isKeyboardCompactLayout ? 6 : 8,
                 }}
               >
+                <AbbreviationSuggestions text={text} selection={abbreviationSelection} styles={styles} onChoose={chooseAbbreviation} />
                 {VIRTUAL_KEYBOARD_ROWS.map((row, rowIndex) => (
                   <div
                     key={`caregiver-keyboard-row-${rowIndex}`}

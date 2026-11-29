@@ -15,6 +15,7 @@ import java.util.UUID;
 
 final class PatientProfileStore {
   private static final SecureRandom RANDOM = new SecureRandom();
+  private static final String PEDAL_RESERVED_KEYS = "patientPedalReservedKeys";
 
   private PatientProfileStore() {}
 
@@ -53,7 +54,7 @@ final class PatientProfileStore {
     AidantLink link = createAidantLink(cleanAidantName(name, links.size()));
     links.add(link);
     saveAidantLinks(prefs, links, link.id);
-    return link;
+    return findAidant(links, link.id);
   }
 
   static void selectAidant(SharedPreferences prefs, String id) {
@@ -67,7 +68,7 @@ final class PatientProfileStore {
     for (int index = 0; index < links.size(); index++) {
       AidantLink link = links.get(index);
       if (link.id.equals(id)) {
-        links.set(index, new AidantLink(link.id, cleanName, link.channel, link.accessKey));
+        links.set(index, new AidantLink(link.id, cleanName, link.channel, link.accessKey, link.pedalKey));
         break;
       }
     }
@@ -93,7 +94,7 @@ final class PatientProfileStore {
     for (int index = 0; index < links.size(); index++) {
       AidantLink link = links.get(index);
       if (link.id.equals(id)) {
-        regenerated = new AidantLink(link.id, link.name, createChannel(), createAccessKey());
+        regenerated = new AidantLink(link.id, link.name, createChannel(), createAccessKey(), link.pedalKey);
         links.set(index, regenerated);
         break;
       }
@@ -114,7 +115,8 @@ final class PatientProfileStore {
         profile.aidantId,
         profile.aidantName,
         profile.channel,
-        profile.accessKey
+        profile.accessKey,
+        profile.pedalKey
     );
     saveBaseProfile(prefs, updated);
     return updated;
@@ -136,7 +138,8 @@ final class PatientProfileStore {
         + "/aidant-alerte?channel="
         + encode(profile.channel)
         + "&key="
-        + encode(profile.accessKey);
+        + encode(profile.accessKey)
+        + pedalQuery(profile.pedalKey);
   }
 
   static String buildAppLink(Profile profile) {
@@ -147,7 +150,8 @@ final class PatientProfileStore {
         + "&channel="
         + encode(profile.channel)
         + "&key="
-        + encode(profile.accessKey);
+        + encode(profile.accessKey)
+        + pedalQuery(profile.pedalKey);
   }
 
   static String buildShareMessage(Profile profile) {
@@ -181,7 +185,8 @@ final class PatientProfileStore {
         aidantLink.id,
         aidantLink.name,
         aidantLink.channel,
-        aidantLink.accessKey
+        aidantLink.accessKey,
+        aidantLink.pedalKey
     );
   }
 
@@ -202,7 +207,8 @@ final class PatientProfileStore {
                 item.optString("id", ""),
                 item.optString("name", ""),
                 item.optString("channel", ""),
-                item.optString("accessKey", item.optString("key", ""))
+                item.optString("accessKey", item.optString("key", "")),
+                item.optInt("pedalKey", -1)
             )
         );
       }
@@ -275,6 +281,21 @@ final class PatientProfileStore {
       ArrayList<AidantLink> links,
       String selectedId
   ) {
+    Set<Integer> reserved = new HashSet<>();
+    for (String value : prefs.getString(PEDAL_RESERVED_KEYS, "").split(",")) {
+      try { int key = Integer.parseInt(value); if (PedalShortcut.valid(key)) reserved.add(key); } catch (NumberFormatException ignored) { }
+    }
+    for (AidantLink link : links) if (PedalShortcut.valid(link.pedalKey)) reserved.add(link.pedalKey);
+    for (int index = 0; index < links.size(); index++) {
+      AidantLink link = links.get(index);
+      if (link.pedalKey == -1) {
+        int key = PedalShortcut.nextAvailable(reserved);
+        if (key != 0) reserved.add(key);
+        links.set(index, new AidantLink(link.id, link.name, link.channel, link.accessKey, key));
+      }
+    }
+    StringBuilder reservedText = new StringBuilder();
+    for (int key = 1; key <= 24; key++) if (reserved.contains(key)) { if (reservedText.length() > 0) reservedText.append(','); reservedText.append(key); }
     JSONArray array = new JSONArray();
     for (AidantLink link : links) {
       if (!link.isValid()) continue;
@@ -284,6 +305,7 @@ final class PatientProfileStore {
         item.put("name", link.name);
         item.put("channel", link.channel);
         item.put("accessKey", link.accessKey);
+        item.put("pedalKey", link.pedalKey);
         array.put(item);
       } catch (Exception ignored) {
         // Skip malformed entries.
@@ -300,6 +322,7 @@ final class PatientProfileStore {
 
     prefs.edit()
         .putString(AlertContract.KEY_PATIENT_AIDANT_LINKS, array.toString())
+        .putString(PEDAL_RESERVED_KEYS, reservedText.toString())
         .putString(AlertContract.KEY_SELECTED_PATIENT_AIDANT_ID, selected.id)
         .putString(AlertContract.KEY_PATIENT_CHANNEL, selected.channel)
         .putString(AlertContract.KEY_PATIENT_ACCESS_KEY, selected.accessKey)
@@ -318,7 +341,7 @@ final class PatientProfileStore {
     for (int index = 0; index < links.size(); index++) {
       AidantLink link = links.get(index);
       if (link.name == null || link.name.trim().isEmpty()) {
-        links.set(index, new AidantLink(link.id, cleanAidantName("", index), link.channel, link.accessKey));
+        links.set(index, new AidantLink(link.id, cleanAidantName("", index), link.channel, link.accessKey, link.pedalKey));
       }
     }
   }
@@ -370,12 +393,17 @@ final class PatientProfileStore {
     final String name;
     final String channel;
     final String accessKey;
+    final int pedalKey;
 
     AidantLink(String id, String name, String channel, String accessKey) {
+      this(id, name, channel, accessKey, -1);
+    }
+    AidantLink(String id, String name, String channel, String accessKey, int pedalKey) {
       this.id = id == null || id.trim().isEmpty() ? UUID.randomUUID().toString() : id.trim();
       this.name = name == null ? "" : name.trim();
       this.channel = cleanChannel(channel);
       this.accessKey = cleanAccessKey(accessKey);
+      this.pedalKey = pedalKey == -1 ? -1 : PedalShortcut.valid(pedalKey) ? pedalKey : 0;
     }
 
     boolean isValid() {
@@ -384,7 +412,7 @@ final class PatientProfileStore {
 
     AidantLink ensureId() {
       return id.isEmpty()
-          ? new AidantLink(UUID.randomUUID().toString(), name, channel, accessKey)
+          ? new AidantLink(UUID.randomUUID().toString(), name, channel, accessKey, pedalKey)
           : this;
     }
   }
@@ -397,6 +425,7 @@ final class PatientProfileStore {
     final String aidantName;
     final String channel;
     final String accessKey;
+    final int pedalKey;
 
     Profile(
         String id,
@@ -405,7 +434,8 @@ final class PatientProfileStore {
         String aidantId,
         String aidantName,
         String channel,
-        String accessKey
+        String accessKey,
+        int pedalKey
     ) {
       this.id = id == null || id.trim().isEmpty() ? UUID.randomUUID().toString() : id.trim();
       this.name = cleanName(name);
@@ -414,6 +444,7 @@ final class PatientProfileStore {
       this.aidantName = cleanAidantName(aidantName, 0);
       this.channel = cleanChannel(channel);
       this.accessKey = cleanAccessKey(accessKey);
+      this.pedalKey = pedalKey;
     }
 
     String displayName() {
@@ -427,5 +458,19 @@ final class PatientProfileStore {
     PatientLinkStore.Link asLink() {
       return new PatientLinkStore.Link(aidantId, aidantDisplayName(), apiBase, channel, accessKey);
     }
+  }
+  private static String pedalQuery(int key) { return "&pedalKey=" + (PedalShortcut.valid(key) ? key : 0); }
+  private static AidantLink findAidant(ArrayList<AidantLink> links, String id) {
+    for (AidantLink link : links) if (link.id.equals(id)) return link;
+    return null;
+  }
+  static AidantLink aidantForPedal(SharedPreferences prefs, int key) {
+    if (!PedalShortcut.valid(key)) return null;
+    AidantLink result = null;
+    for (AidantLink link : readOrCreateAidantLinks(prefs)) if (link.pedalKey == key) {
+      if (result != null) return null;
+      result = link;
+    }
+    return result;
   }
 }

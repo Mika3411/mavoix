@@ -1,6 +1,10 @@
 import type { CSSProperties } from "react";
 
 import React from "react";
+import { createPortal } from "react-dom";
+import TalkTabs, { type TalkControls } from "./TalkTabs";
+import useStoredState from "../../shared/useStoredState";
+import { readBoolean } from "../../shared/browserStorage";
 import type {
   EmergencyContact,
   Profile,
@@ -10,6 +14,8 @@ import type {
 } from "../../shared/types";
 import { deletePreviousGrapheme } from "../../utils/textEditing";
 import { formatTextSmartWithSelection } from "../dictionary/textFormatting";
+import { AbbreviationSuggestions } from "../dictionary/AbbreviationSuggestionBar";
+import { insertAbbreviationSuggestion } from "../dictionary/abbreviationSuggestions";
 
 const VIRTUAL_KEYBOARD_ROWS = [
   ["A", "Z", "E", "R", "T", "Y", "U", "I", "O", "P"],
@@ -75,6 +81,12 @@ type ActionIconName =
   | "microphone"
   | "recordStop"
   | "listen"
+  | "copy"
+  | "clear"
+  | "undo"
+  | "redo"
+  | "fullscreen"
+  | "fullscreenExit"
   | "voiceStop";
 type SendMode = "sms" | "whatsapp";
 type SuggestionHistory = Record<string, number>;
@@ -85,6 +97,7 @@ type TalkPageProps = {
   currentProfileId: string;
   text: string;
   setText: StateSetter<string>;
+  talkTabs: TalkControls;
   isListening: boolean;
   stopDictation: () => void;
   startDictation: () => void;
@@ -110,6 +123,45 @@ function ActionIcon({
     focusable: "false",
     style: { display: "block", flex: "0 0 auto" },
   } as const;
+
+  if (name === "undo" || name === "redo") {
+    return (
+      <svg {...commonProps} viewBox="0 0 24 24">
+        <g transform={name === "redo" ? "translate(24 0) scale(-1 1)" : undefined}>
+          <path d="M9 4 4 9l5 5M4 9h9a7 7 0 0 1 0 14" transform="translate(0 -2)" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
+        </g>
+      </svg>
+    );
+  }
+
+  if (name === "fullscreen" || name === "fullscreenExit") {
+    const path =
+      name === "fullscreen"
+        ? "M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5"
+        : "M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5";
+    return (
+      <svg {...commonProps} viewBox="0 0 24 24">
+        <path d={path} stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+
+  if (name === "copy") {
+    return (
+      <svg {...commonProps} viewBox="0 0 24 24">
+        <rect x="8" y="8" width="12" height="13" rx="2" stroke="currentColor" strokeWidth="1.9" />
+        <path d="M15 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h3" stroke="currentColor" strokeWidth="1.9" strokeLinejoin="round" />
+      </svg>
+    );
+  }
+
+  if (name === "clear") {
+    return (
+      <svg {...commonProps} viewBox="0 0 24 24">
+        <path d="M3 6h18M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2M5 6l1 14a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1l1-14M10 10v7M14 10v7" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" />
+      </svg>
+    );
+  }
 
   if (name === "keyboard") {
     return (
@@ -254,6 +306,46 @@ function ActionIcon({
   );
 }
 
+function TalkFullscreenHost({
+  active,
+  styles,
+  children,
+}: {
+  active: boolean;
+  styles: StyleMap;
+  children: React.ReactNode;
+}) {
+  if (!active) return <div>{children}</div>;
+  if (typeof document === "undefined") return null;
+
+  return createPortal(
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Parler en plein écran"
+      style={{
+        position: "fixed",
+        inset: 0,
+        zIndex: 100000,
+        background: styles.page?.background,
+        color: styles.page?.color,
+        fontFamily: styles.page?.fontFamily,
+        boxSizing: "border-box",
+        padding:
+          "max(12px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) max(12px, env(safe-area-inset-bottom)) max(12px, env(safe-area-inset-left))",
+        display: "flex",
+        flexDirection: "column",
+        overflowY: "auto",
+      }}
+    >
+      <div style={{ display: "flex", flexDirection: "column", flex: "1 1 auto", minHeight: 0 }}>
+        {children}
+      </div>
+    </div>,
+    document.body
+  );
+}
+
 function getContactUsage(contact: EmergencyContact) {
   return contact?.usage || "contact";
 }
@@ -275,6 +367,7 @@ export default function TalkPage({
   currentProfileId,
   text,
   setText,
+  talkTabs,
   isListening,
   stopDictation,
   startDictation,
@@ -284,6 +377,7 @@ export default function TalkPage({
 }: TalkPageProps) {
   const viewportWidth = typeof window !== "undefined" ? window.innerWidth : 1024;
   const isCompactLayout = viewportWidth <= 640;
+  const [textActionMessage, setTextActionMessage] = React.useState("");
   const standardTextAreaRef = React.useRef<HTMLTextAreaElement | null>(null);
   const currentTextRef = React.useRef(text);
   const virtualKeyboardLongPressTimerRef = React.useRef<number | null>(null);
@@ -292,10 +386,15 @@ export default function TalkPage({
   const virtualKeyboardDeleteRepeatStartedRef = React.useRef(false);
   const virtualKeyboardSuppressClickRef = React.useRef("");
   const virtualKeyboardHoveredVariantRef = React.useRef("");
+  const [isTalkFullscreen, setIsTalkFullscreen] = React.useState(false);
+  const talkNativeFullscreenRef = React.useRef(false);
   const virtualKeyboardActionSize = isCompactLayout ? 44 : 48;
   const virtualKeyboardActionPadding = isCompactLayout ? "8px 6px" : "10px 10px";
   const virtualKeyboardActionIconSize = isCompactLayout ? 23 : 27;
-  const virtualKeyboardKeyMinHeight = isCompactLayout ? 48 : 52;
+  const virtualKeyboardKeyMinHeight = isTalkFullscreen
+    ? isCompactLayout ? 54 : 66
+    : isCompactLayout ? 48 : 52;
+  const virtualKeyboardLetterFontSize = isTalkFullscreen ? (isCompactLayout ? 18 : 22) : 16;
   const virtualKeyboardKeyPadding = isCompactLayout ? "8px 4px" : "10px 6px";
   const virtualKeyboardVariantSize = isCompactLayout ? 44 : 48;
   const virtualKeyboardEmojiSize = isCompactLayout ? 40 : 44;
@@ -304,7 +403,11 @@ export default function TalkPage({
   const [selectedSendContactId, setSelectedSendContactId] = React.useState(
     emergencyContacts?.[0]?.id || ""
   );
-  const [isVirtualKeyboardOpen, setIsVirtualKeyboardOpen] = React.useState(false);
+  const [abbreviationSelection, setAbbreviationSelection] = React.useState({ start: text.length, end: text.length });
+
+  const [isVirtualKeyboardOpen, setIsVirtualKeyboardOpen] = useStoredState(
+    "session", "maVoixTalkKeyboardOpen", false, readBoolean
+  );
   const [isVirtualKeyboardShiftActive, setIsVirtualKeyboardShiftActive] =
     React.useState(false);
   const [virtualKeyboardVariantMenu, setVirtualKeyboardVariantMenu] =
@@ -337,6 +440,17 @@ export default function TalkPage({
   React.useEffect(() => {
     currentTextRef.current = String(text || "");
   }, [text]);
+
+  React.useEffect(() => {
+    const length = currentTextRef.current.length;
+    setAbbreviationSelection({ start: length, end: length });
+    standardTextAreaRef.current?.setSelectionRange(length, length);
+    setTextActionMessage("");
+    setVirtualKeyboardVariantMenu(null);
+    setIsVirtualKeyboardEmojiMenuOpen(false);
+    clearVirtualKeyboardLongPressTimer();
+    clearVirtualKeyboardDeleteRepeatTimer();
+  }, [currentProfileId, talkTabs.activeTabId]);
 
   React.useEffect(() => {
     try {
@@ -429,6 +543,7 @@ export default function TalkPage({
 
     setText(formattedInput.text);
     currentTextRef.current = formattedInput.text;
+    setAbbreviationSelection({ start: formattedInput.selectionStart, end: formattedInput.selectionEnd });
     focusStandardTextArea(
       formattedInput.selectionStart,
       formattedInput.selectionEnd
@@ -446,6 +561,7 @@ export default function TalkPage({
 
     setText(formattedInput.text);
     currentTextRef.current = formattedInput.text;
+    setAbbreviationSelection({ start: formattedInput.selectionStart, end: formattedInput.selectionEnd });
 
     if (
       formattedInput.text !== value ||
@@ -461,6 +577,51 @@ export default function TalkPage({
     if (/\s$/.test(value)) {
       rememberLastTypedWord(value);
     }
+  }
+
+  function chooseAbbreviation(abbreviation: string) {
+    const insertion = insertAbbreviationSuggestion(
+      currentTextRef.current, abbreviationSelection.start, abbreviationSelection.end, abbreviation
+    );
+    if (insertion) applyTextInput(insertion.text, insertion.cursor, insertion.cursor);
+  }
+
+  async function copyText() {
+    const value = currentTextRef.current;
+    if (!value) return;
+    setTextActionMessage("");
+    try {
+      await navigator.clipboard.writeText(value);
+      setTextActionMessage("Texte copié.");
+    } catch {
+      setTextActionMessage("Copie impossible. Sélectionnez le texte pour le copier manuellement.");
+    }
+  }
+
+  function clearText() {
+    if (isListening) stopDictation();
+    setText("");
+    currentTextRef.current = "";
+    setAbbreviationSelection({ start: 0, end: 0 });
+    setTextActionMessage("Texte effacé.");
+    focusStandardTextArea(0, 0);
+  }
+
+  function changeTextHistory(direction: "undo" | "redo") {
+    if (direction === "undo" ? !talkTabs.canUndo : !talkTabs.canRedo) return;
+    if (isListening) stopDictation();
+    if (direction === "undo") talkTabs.onUndo();
+    else talkTabs.onRedo();
+    setTextActionMessage(direction === "undo" ? "Modification annulée." : "Modification rétablie.");
+    focusStandardTextArea();
+  }
+
+  function handleTextHistoryShortcut(event: React.KeyboardEvent<HTMLTextAreaElement>) {
+    if (!(event.ctrlKey || event.metaKey) || event.altKey || event.nativeEvent.isComposing) return;
+    const key = event.key.toLowerCase();
+    if (key !== "z" && key !== "y") return;
+    event.preventDefault();
+    changeTextHistory(key === "y" || event.shiftKey ? "redo" : "undo");
   }
 
   function insertVirtualKeyboardText(value: string) {
@@ -706,6 +867,66 @@ export default function TalkPage({
     handleVirtualKeyboardKey(key);
   }
 
+  function enterTalkFullscreen() {
+    setIsTalkFullscreen(true);
+    const root = document.documentElement;
+    if (!document.fullscreenElement && typeof root.requestFullscreen === "function") {
+      root
+        .requestFullscreen()
+        .then(() => {
+          talkNativeFullscreenRef.current = true;
+        })
+        .catch(() => {
+          talkNativeFullscreenRef.current = false;
+        });
+    }
+    focusStandardTextArea();
+  }
+
+  function exitTalkFullscreen() {
+    setIsTalkFullscreen(false);
+    if (talkNativeFullscreenRef.current && document.fullscreenElement) {
+      document.exitFullscreen().catch(() => undefined);
+    }
+    talkNativeFullscreenRef.current = false;
+    focusStandardTextArea();
+  }
+
+  React.useEffect(() => {
+    if (!isTalkFullscreen) return;
+
+    function handleFullscreenChange() {
+      if (!document.fullscreenElement && talkNativeFullscreenRef.current) {
+        talkNativeFullscreenRef.current = false;
+        setIsTalkFullscreen(false);
+      }
+    }
+
+    function handleEscape(event: KeyboardEvent) {
+      if (event.key === "Escape") exitTalkFullscreen();
+    }
+
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    document.addEventListener("fullscreenchange", handleFullscreenChange);
+    window.addEventListener("keydown", handleEscape);
+
+    return () => {
+      document.body.style.overflow = previousOverflow;
+      document.removeEventListener("fullscreenchange", handleFullscreenChange);
+      window.removeEventListener("keydown", handleEscape);
+    };
+  }, [isTalkFullscreen]);
+
+  React.useEffect(
+    () => () => {
+      if (talkNativeFullscreenRef.current && document.fullscreenElement) {
+        document.exitFullscreen().catch(() => undefined);
+      }
+    },
+    []
+  );
+
   function handleSendMessage() {
     const selectedContact =
       sendableContacts.find((contact) => contact.id === selectedSendContactId) ||
@@ -836,10 +1057,40 @@ export default function TalkPage({
 
   return (
     <div style={styles.gridSingle}>
-      <div style={styles.card}>
-        <h2 style={styles.sectionTitle}>Parler maintenant</h2>
+      <div style={{ ...styles.card, minWidth: 0 }}>
+        <div style={{ display: "flex", alignItems: "center", flexWrap: isCompactLayout ? "wrap" : "nowrap", gap: isCompactLayout ? 8 : 20, marginBottom: 12 }}>
+          <h2 style={{
+            ...styles.sectionTitle,
+            margin: 0,
+            flexShrink: 0,
+            width: isCompactLayout ? "100%" : undefined,
+            fontSize: isCompactLayout ? 18 : styles.sectionTitle.fontSize,
+            lineHeight: 1.2,
+          }}>
+            Parler maintenant
+          </h2>
+          <TalkTabs styles={styles} {...talkTabs} compact={isCompactLayout} historyActions={
+            (["undo", "redo"] as const).map((direction) => {
+              const enabled = direction === "undo" ? talkTabs.canUndo : talkTabs.canRedo;
+              const label = direction === "undo" ? talkTabs.undoLabel : talkTabs.redoLabel;
+              return (
+                <button
+                  key={direction}
+                  type="button"
+                  title={`${label} (${direction === "undo" ? "Ctrl+Z" : "Ctrl+Y"})`}
+                  aria-label={label}
+                  style={{ ...styles.secondaryButton, display: "inline-flex", alignItems: "center", justifyContent: "center", minWidth: 44, minHeight: 48, padding: 8, opacity: enabled ? 1 : 0.4, cursor: enabled ? "pointer" : "default" }}
+                  disabled={!enabled}
+                  onClick={() => changeTextHistory(direction)}
+                >
+                  <ActionIcon name={direction} size={virtualKeyboardActionIconSize} />
+                </button>
+              );
+            })
+          } />
+        </div>
 
-        <div style={styles.formGroup}>
+        <div id="talk-panel" role="tabpanel" aria-labelledby={`talk-tab-${talkTabs.activeTabId}`} style={styles.formGroup}>
           <div
             style={{
               display: "grid",
@@ -849,14 +1100,26 @@ export default function TalkPage({
               alignItems: "start",
             }}
           >
-            <div>
-              <label style={styles.label}>Texte à dire</label>
-
+            <TalkFullscreenHost active={isTalkFullscreen} styles={styles}>
               <textarea
+                id="talk-text"
+                aria-label="Texte"
                 ref={standardTextAreaRef}
                 value={text}
                 onChange={handleTextAreaChange}
-                style={styles.textarea}
+                onKeyDown={handleTextHistoryShortcut}
+                onSelect={(event) => setAbbreviationSelection({ start: event.currentTarget.selectionStart, end: event.currentTarget.selectionEnd })}
+                style={
+                  isTalkFullscreen
+                    ? {
+                        ...styles.textarea,
+                        flex: "1 1 auto",
+                        minHeight: 120,
+                        marginBottom: 0,
+                        resize: "none",
+                      }
+                    : styles.textarea
+                }
                 placeholder="Écrire ici..."
               />
 
@@ -866,13 +1129,27 @@ export default function TalkPage({
                   display: "grid",
                   gridTemplateColumns:
                     viewportWidth > 900
-                      ? "repeat(4, minmax(0, 1fr))"
-                      : isCompactLayout
-                        ? "repeat(4, minmax(0, 1fr))"
-                        : "1fr",
+                      ? "repeat(7, minmax(0, 1fr))"
+                      : "repeat(4, minmax(0, 1fr))",
                   gap: isCompactLayout ? 6 : 12,
+                  flex: "0 0 auto",
                 }}
               >
+                <button
+                  type="button"
+                  aria-label={isTalkFullscreen ? "Quitter le plein écran" : "Plein écran"}
+                  title={isTalkFullscreen ? "Quitter le plein écran (Échap)" : "Plein écran"}
+                  aria-pressed={isTalkFullscreen}
+                  style={virtualKeyboardActionStyle(
+                    isTalkFullscreen ? styles.primaryButton : styles.secondaryButton
+                  )}
+                  onClick={isTalkFullscreen ? exitTalkFullscreen : enterTalkFullscreen}
+                >
+                  <ActionIcon
+                    name={isTalkFullscreen ? "fullscreenExit" : "fullscreen"}
+                    size={virtualKeyboardActionIconSize}
+                  />
+                </button>
                 <button
                   aria-label={
                     isVirtualKeyboardOpen
@@ -920,6 +1197,9 @@ export default function TalkPage({
                   title="Écouter"
                   style={{
                     ...virtualKeyboardActionStyle(styles.secondaryButton),
+                    background: "#15803d",
+                    border: "1px solid #22c55e",
+                    color: "#ffffff",
                   }}
                   onClick={() => speakText(text)}
                 >
@@ -936,6 +1216,34 @@ export default function TalkPage({
                 >
                   <ActionIcon name="voiceStop" size={virtualKeyboardActionIconSize} />
                 </button>
+                <button
+                  type="button"
+                  title="Copier le texte"
+                  aria-label="Copier le texte"
+                  style={virtualKeyboardActionStyle(styles.secondaryButton)}
+                  disabled={!text}
+                  onClick={copyText}
+                >
+                  <ActionIcon name="copy" size={virtualKeyboardActionIconSize} />
+                </button>
+                <button
+                  type="button"
+                  title="Effacer le texte"
+                  aria-label="Effacer le texte"
+                  style={{
+                    ...virtualKeyboardActionStyle(styles.secondaryButton),
+                    background: "#b91c1c",
+                    border: "1px solid #ef4444",
+                    color: "#ffffff",
+                  }}
+                  disabled={!text}
+                  onClick={clearText}
+                >
+                  <ActionIcon name="clear" size={virtualKeyboardActionIconSize} />
+                </button>
+              </div>
+              <div role="status" aria-live="polite" style={{ fontSize: 14, marginTop: textActionMessage ? 8 : 0, flex: "0 0 auto" }}>
+                {textActionMessage}
               </div>
 
               {isVirtualKeyboardOpen ? (
@@ -949,8 +1257,12 @@ export default function TalkPage({
                       styles.input.border || "1px solid rgba(148,163,184,0.28)",
                     display: "grid",
                     gap: isCompactLayout ? 6 : 8,
+                    flex: "0 0 auto",
                   }}
                 >
+                  {viewportWidth <= 1180 || isTalkFullscreen ? (
+                    <AbbreviationSuggestions text={text} selection={abbreviationSelection} styles={styles} onChoose={chooseAbbreviation} />
+                  ) : null}
                   {VIRTUAL_KEYBOARD_ROWS.map((row, rowIndex) => (
                     <div
                       key={`keyboard-row-${rowIndex}`}
@@ -1048,7 +1360,7 @@ export default function TalkPage({
                                   key === "Emoji" ||
                                   key === "Espace"
                                     ? 13
-                                    : 16,
+                                    : virtualKeyboardLetterFontSize,
                                 fontWeight: 900,
                                 lineHeight: 1,
                                 whiteSpace: "nowrap",
@@ -1231,7 +1543,7 @@ export default function TalkPage({
                   ))}
                 </div>
               ) : null}
-            </div>
+            </TalkFullscreenHost>
 
             <div
               style={{
@@ -1295,6 +1607,15 @@ export default function TalkPage({
                   )?.name || sendableContacts[0]?.name || "..."}
                 </button>
               </div>
+              {isVirtualKeyboardOpen && viewportWidth > 1180 ? (
+                <AbbreviationSuggestions
+                  text={text}
+                  selection={abbreviationSelection}
+                  styles={styles}
+                  onChoose={chooseAbbreviation}
+                  layout="panel"
+                />
+              ) : null}
             </div>
           </div>
         </div>

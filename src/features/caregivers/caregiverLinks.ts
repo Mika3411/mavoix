@@ -1,5 +1,6 @@
 import { generateId } from "../../data";
 import type { CaregiverAlertLink } from "../../shared/types";
+import { assignCaregiverPedalKeys } from "./caregiverPedalBindings";
 
 const CAREGIVER_ALERT_CHANNEL_KEY = "maVoixCaregiverAlertChannel";
 const CAREGIVER_ALERT_LEGACY_PROFILE_KEY =
@@ -100,18 +101,20 @@ export function ensureCaregiverAlertLink(
       ? { accessKey: accessKey || fallback.accessKey }
       : {}),
     enabled: link?.enabled ?? true,
+    ...(link?.pedalKey !== undefined ? { pedalKey: link.pedalKey } : {}),
   };
 }
 
 export function ensureCaregiverAlertLinks(
   links: Partial<CaregiverAlertLink>[] | undefined,
-  profileId = ""
+  profileId = "",
+  reserved: number[] = []
 ): CaregiverAlertLink[] {
   if (Array.isArray(links) && links.length > 0) {
-    return links.map((link, index) =>
+    return assignCaregiverPedalKeys(links.map((link, index) =>
       ensureCaregiverAlertLink(link, index, profileId)
-    );
+    ), reserved).links;
   }
 
-  return [createCaregiverAlertLink(0, profileId)];
+  return assignCaregiverPedalKeys([createCaregiverAlertLink(0, profileId)], reserved).links;
 }

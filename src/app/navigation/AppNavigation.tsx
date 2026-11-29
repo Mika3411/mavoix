@@ -16,6 +16,8 @@ type AppNavigationProps = {
   moreMenuRef: React.RefObject<HTMLDivElement>;
   unreadCaregiverMessageCount: number;
   caregiverAlertSending: boolean;
+  caregiverInterventionActive: boolean;
+  caregiverAlarmCooldown: number;
   selectedCaregiverAlertTargetName: string;
   sendCaregiverAlert: () => void | Promise<void>;
   markCaregiverMessagesRead: () => void;
@@ -24,6 +26,8 @@ type AppNavigationProps = {
 
 type CaregiverAlertButtonProps = {
   caregiverAlertSending: boolean;
+  caregiverInterventionActive: boolean;
+  caregiverAlarmCooldown: number;
   selectedCaregiverAlertTargetName: string;
   sendCaregiverAlert: () => void | Promise<void>;
   size: number;
@@ -220,13 +224,15 @@ function CaregiverUnreadBadge({
 
 function CaregiverAlertButton({
   caregiverAlertSending,
+  caregiverInterventionActive,
+  caregiverAlarmCooldown,
   selectedCaregiverAlertTargetName,
   sendCaregiverAlert,
   size,
   fontSize,
   style,
 }: CaregiverAlertButtonProps) {
-  const label = getCaregiverAlertLabel(
+  const label = caregiverAlarmCooldown > 0 ? `Alarme bloquée : ${caregiverAlarmCooldown} s` : caregiverInterventionActive ? `Fin d’intervention · ${selectedCaregiverAlertTargetName}` : getCaregiverAlertLabel(
     caregiverAlertSending,
     selectedCaregiverAlertTargetName
   );
@@ -238,7 +244,8 @@ function CaregiverAlertButton({
     <button
       className="ma-voix-premium-bell-button"
       onClick={sendCaregiverAlert}
-      disabled={caregiverAlertSending}
+      disabled={caregiverAlertSending || caregiverAlarmCooldown > 0}
+      aria-pressed={caregiverInterventionActive}
       aria-label={label}
       title={label}
       style={{
@@ -246,7 +253,7 @@ function CaregiverAlertButton({
         height: size,
         padding: 0,
         borderRadius: buttonRadius,
-        background: caregiverAlertSending
+        background: caregiverAlarmCooldown > 0 ? "#64748b" : caregiverInterventionActive ? "linear-gradient(145deg, #45e8bd, #12b886)" : caregiverAlertSending
           ? "linear-gradient(145deg, #9a3412 0%, #c2410c 45%, #7c2d12 100%)"
           : "linear-gradient(145deg, #ffe08a 0%, #ffbf35 42%, #f59e0b 76%, #d97706 100%)",
         color: "#101827",
@@ -268,6 +275,7 @@ function CaregiverAlertButton({
         ...style,
       }}
     >
+      {(caregiverInterventionActive || caregiverAlarmCooldown > 0) && <span aria-hidden="true" style={{position:"absolute",bottom:2,left:0,right:0,fontSize:11,zIndex:3,fontWeight:900}}>{caregiverAlarmCooldown > 0 ? `${caregiverAlarmCooldown} s` : "FIN"}</span>}
       <span
         className="ma-voix-premium-bell-shine"
         aria-hidden="true"
@@ -434,6 +442,8 @@ export function AppHeader({
   moreMenuRef,
   unreadCaregiverMessageCount,
   caregiverAlertSending,
+  caregiverInterventionActive,
+  caregiverAlarmCooldown,
   selectedCaregiverAlertTargetName,
   sendCaregiverAlert,
   markCaregiverMessagesRead,
@@ -543,6 +553,8 @@ export function AppHeader({
       {isNativeApp && (
         <CaregiverAlertButton
           caregiverAlertSending={caregiverAlertSending}
+          caregiverInterventionActive={caregiverInterventionActive}
+          caregiverAlarmCooldown={caregiverAlarmCooldown}
           selectedCaregiverAlertTargetName={selectedCaregiverAlertTargetName}
           sendCaregiverAlert={sendCaregiverAlert}
           size={nativeHeaderAlertSize}
@@ -757,6 +769,8 @@ export function AppFooterNavigation({
   moreMenuRef,
   unreadCaregiverMessageCount,
   caregiverAlertSending,
+  caregiverInterventionActive,
+  caregiverAlarmCooldown,
   selectedCaregiverAlertTargetName,
   sendCaregiverAlert,
   markCaregiverMessagesRead,
@@ -973,6 +987,8 @@ export function AppFooterNavigation({
       {shouldShowFooterAlertButton && (
         <CaregiverAlertButton
           caregiverAlertSending={caregiverAlertSending}
+          caregiverInterventionActive={caregiverInterventionActive}
+          caregiverAlarmCooldown={caregiverAlarmCooldown}
           selectedCaregiverAlertTargetName={selectedCaregiverAlertTargetName}
           sendCaregiverAlert={sendCaregiverAlert}
           size={footerAlertSize}
@@ -985,17 +1001,23 @@ export function AppFooterNavigation({
 
 export function FloatingCaregiverAlertButton({
   caregiverAlertSending,
+  caregiverInterventionActive,
+  caregiverAlarmCooldown,
   selectedCaregiverAlertTargetName,
   sendCaregiverAlert,
 }: Pick<
   AppNavigationProps,
   | "caregiverAlertSending"
+  | "caregiverInterventionActive"
+  | "caregiverAlarmCooldown"
   | "selectedCaregiverAlertTargetName"
   | "sendCaregiverAlert"
 >) {
   return (
     <CaregiverAlertButton
       caregiverAlertSending={caregiverAlertSending}
+          caregiverInterventionActive={caregiverInterventionActive}
+          caregiverAlarmCooldown={caregiverAlarmCooldown}
       selectedCaregiverAlertTargetName={selectedCaregiverAlertTargetName}
       sendCaregiverAlert={sendCaregiverAlert}
       size={62}

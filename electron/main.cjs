@@ -1,5 +1,11 @@
-const { app, BrowserWindow, shell, session } = require("electron");
+const { app, BrowserWindow, shell, session, ipcMain, globalShortcut } = require("electron");
 const path = require("node:path");
+const { createBindingReader, createShortcutRegistry } = require("./pedal-shortcuts.cjs");
+const readPedalBindings = createBindingReader();
+let pedalWindow;
+const pedals = createShortcutRegistry(globalShortcut, key => {
+  if (pedalWindow && !pedalWindow.isDestroyed()) pedalWindow.webContents.send("pedal:press", key);
+});
 
 const DEV_SERVER_URL = process.env.VITE_DEV_SERVER_URL || "";
 
@@ -35,8 +41,13 @@ function createWindow() {
       contextIsolation: true,
       nodeIntegration: false,
       sandbox: true,
+      backgroundThrottling: false,
     },
   });
+
+  pedalWindow = mainWindow;
+  mainWindow.on("closed", () => { if (pedalWindow === mainWindow) { pedals.clear(); pedalWindow = null; } });
+  mainWindow.webContents.on("did-start-loading", () => pedals.clear());
 
   mainWindow.setMenuBarVisibility(false);
 
@@ -61,6 +72,9 @@ function createWindow() {
 }
 
 app.whenReady().then(() => {
+  const trusted = event => pedalWindow && !pedalWindow.isDestroyed() && event.sender === pedalWindow.webContents && event.senderFrame === pedalWindow.webContents.mainFrame;
+  ipcMain.handle("pedal:bindings", event => trusted(event) ? readPedalBindings() : { status: "error", targets: [] });
+  ipcMain.handle("pedal:keys", (event, keys) => trusted(event) ? pedals.update(keys) : { failed: [] });
   session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => {
     callback(["media", "notifications"].includes(permission));
   });
@@ -73,6 +87,7 @@ app.whenReady().then(() => {
     }
   });
 });
+app.on("will-quit", () => pedals.clear());
 
 app.on("window-all-closed", () => {
   if (process.platform !== "darwin") {

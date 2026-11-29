@@ -3,6 +3,7 @@ import React, { useEffect, useMemo, useState } from "react";
 type NoticePageProps = {
   styles: Record<string, React.CSSProperties>;
   initialSection?: SectionKey;
+  onSectionChange?: (section: SectionKey) => void;
 };
 
 export type SectionKey =
@@ -18,6 +19,14 @@ export type SectionKey =
   | "aidant"
   | "sauvegarde"
   | "confidentialite";
+
+export function readNoticeSection(value: unknown): SectionKey {
+  const keys: SectionKey[] = [
+    "sommaire", "introduction", "navigation", "communication", "saisie", "voix",
+    "dictionnaire", "profil", "infos", "aidant", "sauvegarde", "confidentialite",
+  ];
+  return keys.includes(value as SectionKey) ? value as SectionKey : "sommaire";
+}
 
 type Section = {
   key: SectionKey;
@@ -97,6 +106,7 @@ function NoticeList({ items }: { items: string[] }) {
 export default function NoticePage({
   styles,
   initialSection = "sommaire",
+  onSectionChange,
 }: NoticePageProps) {
   const [section, setSection] = useState<SectionKey>(initialSection);
 
@@ -808,7 +818,11 @@ export default function NoticePage({
         >
           <select
             value={section}
-            onChange={(event) => setSection(event.target.value as SectionKey)}
+            onChange={(event) => {
+              const nextSection = event.target.value as SectionKey;
+              setSection(nextSection);
+              onSectionChange?.(nextSection);
+            }}
             style={{
               ...styles.input,
               marginTop: 0,

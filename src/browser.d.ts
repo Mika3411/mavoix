@@ -19,6 +19,9 @@ declare global {
     maVoixDesktopApp?: {
       isDesktopApp: boolean;
       platform: string;
+      getPedalBindings?: () => Promise<{ status: "absent" | "present" | "error"; targets: import("./shared/types").CaregiverAlertTarget[]; profileId?: string }>;
+      setPedalKeys?: (keys: number[]) => Promise<{ failed: number[] }>;
+      onPedalPress?: (callback: (key: number) => void) => () => void;
     };
     webkitSpeechRecognition?: new () => SpeechRecognition;
     SpeechRecognition?: new () => SpeechRecognition;

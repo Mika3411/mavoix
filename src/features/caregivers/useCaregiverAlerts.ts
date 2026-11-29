@@ -1,4 +1,10 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, useRef } from "react";
+import { InterventionAlarm } from "./interventionAlarm";
+import { useCaregiverLinkRecovery } from "./useCaregiverLinkRecovery";
+import { appendCaregiverPedalKey, assignCaregiverPedalKeys } from "./caregiverPedalBindings";
+import { useCaregiverPedalRouting } from "./useCaregiverPedalRouting";
+import { pedalSnapshot } from "./pedalPairing";
+import { usePedalPairing } from "./usePedalPairing";
 import { API_BASE, getCaregiverNetworkErrorMessage } from "../../services/config";
 import type { DownloadDevice } from "../updates/downloadDevice";
 import type {
@@ -13,6 +19,7 @@ import {
 type UpdateCurrentProfile = (updater: (profile: Profile) => Profile) => void;
 
 type UseCaregiverAlertsOptions = {
+  privateDataLoaded: boolean;
   currentProfile: Profile;
   currentProfileId: string;
   downloadDevice: DownloadDevice;
@@ -31,18 +38,20 @@ function appendCaregiverAccessKey(url: URL, accessKey?: string) {
   }
 }
 
-function buildCaregiverAlertWebLink(channel: string, accessKey?: string) {
+function buildCaregiverAlertWebLink(channel: string, accessKey?: string, pedalKey?: number) {
   const url = new URL("/aidant-alerte", API_BASE);
   url.searchParams.set("channel", channel);
   appendCaregiverAccessKey(url, accessKey);
+  appendCaregiverPedalKey(url, pedalKey);
   return url.href;
 }
 
-function buildCaregiverAlertAppLink(channel: string, accessKey?: string) {
+function buildCaregiverAlertAppLink(channel: string, accessKey?: string, pedalKey?: number) {
   const url = new URL("mavoix-aidant://open");
   url.searchParams.set("apiBase", API_BASE);
   url.searchParams.set("channel", channel);
   appendCaregiverAccessKey(url, accessKey);
+  appendCaregiverPedalKey(url, pedalKey);
   return url.href;
 }
 
@@ -58,29 +67,59 @@ function getCaregiverAlertErrorMessage(
 }
 
 export default function useCaregiverAlerts({
-  currentProfile,
+  privateDataLoaded,
+  currentProfile: storedProfile,
   currentProfileId,
   downloadDevice,
-  updateCurrentProfile,
+  updateCurrentProfile: updateStoredProfile,
   showToast,
 }: UseCaregiverAlertsOptions) {
+  const { profile: currentProfile, updateProfile: updateCurrentProfile, ready, linksAvailable } =
+    useCaregiverLinkRecovery(storedProfile, privateDataLoaded, updateStoredProfile, showToast);
+  const pedalAssignments = useMemo(() => assignCaregiverPedalKeys(currentProfile.caregiverAlertLinks || [], currentProfile.caregiverPedalReservedKeys || []),
+    [currentProfile.caregiverAlertLinks, currentProfile.caregiverPedalReservedKeys]);
+  useEffect(() => {
+    if (!ready) return;
+    if (JSON.stringify(currentProfile.caregiverAlertLinks || []) === JSON.stringify(pedalAssignments.links) &&
+        JSON.stringify(currentProfile.caregiverPedalReservedKeys || []) === JSON.stringify(pedalAssignments.reserved)) return;
+    updateCurrentProfile(profile => {
+      const assigned = assignCaregiverPedalKeys(profile.caregiverAlertLinks || [], profile.caregiverPedalReservedKeys || []);
+      return { ...profile, caregiverAlertLinks: assigned.links, caregiverPedalReservedKeys: assigned.reserved };
+    });
+  }, [ready, pedalAssignments, currentProfile.caregiverAlertLinks, currentProfile.caregiverPedalReservedKeys, updateCurrentProfile]);
   const [caregiverAlertSending, setCaregiverAlertSending] = useState(false);
+  const [alarmMachine]=useState(()=>{
+    const machine=new InterventionAlarm();
+    try {
+      const saved=JSON.parse(sessionStorage.getItem('mavoix-intervention-state')||'null');
+      if(saved&&Array.isArray(saved.active))for(const [key,id] of saved.active)if(typeof key==='string'&&typeof id==='string')machine.active.set(key,id);
+      if(Number.isFinite(saved?.blockedUntil))machine.blockedUntil=saved.blockedUntil;
+    }catch{/* The current session can still track interventions in memory. */}
+    return machine;
+  });
+  const alarm=useRef(alarmMachine);
+  const [blockedUntil,setBlockedUntil]=useState(alarmMachine.blockedUntil);
+  const [,refreshAlarm]=useState(0);
+  useEffect(()=>{
+    if(blockedUntil<=Date.now())return;
+    const timer=window.setInterval(()=>{refreshAlarm(v=>v+1);if(Date.now()>=blockedUntil)window.clearInterval(timer);},100);
+    return ()=>window.clearInterval(timer);
+  },[blockedUntil]);
 
   const caregiverAlertTargets = useMemo<CaregiverAlertTarget[]>(
     () =>
-      ensureCaregiverAlertLinks(
-        currentProfile?.caregiverAlertLinks,
-        currentProfileId
-      ).map((link) => ({
+      (ready ? pedalAssignments.links : []).map((link) => ({
         ...link,
-        alertLink: buildCaregiverAlertWebLink(link.channel, link.accessKey),
+        alertLink: buildCaregiverAlertWebLink(link.channel, link.accessKey, link.pedalKey),
         appLink:
           downloadDevice === "android"
-            ? buildCaregiverAlertAppLink(link.channel, link.accessKey)
+            ? buildCaregiverAlertAppLink(link.channel, link.accessKey, link.pedalKey)
             : "",
       })),
-    [currentProfile?.caregiverAlertLinks, currentProfileId, downloadDevice]
+    [pedalAssignments.links, currentProfileId, downloadDevice, ready]
   );
+  const pedalPairing = usePedalPairing(pedalSnapshot(currentProfileId,currentProfile.firstName || currentProfile.name || 'Mon profil',pedalAssignments.links,pedalAssignments.reserved),linksAvailable);
+  const resolvePedalTarget = useCaregiverPedalRouting(caregiverAlertTargets, showToast, currentProfileId);
 
   const enabledCaregiverAlertTargets = useMemo(
     () => caregiverAlertTargets.filter((link) => link.enabled),
@@ -138,7 +177,8 @@ export default function useCaregiverAlerts({
       updateCurrentProfile((profile) => {
         const links = ensureCaregiverAlertLinks(
           profile.caregiverAlertLinks,
-          profile.id
+          profile.id,
+          profile.caregiverPedalReservedKeys
         );
 
         return {
@@ -154,10 +194,11 @@ export default function useCaregiverAlerts({
 
   const addCaregiverAlertLink = useCallback(
     (options: AddCaregiverAlertLinkOptions = {}) => {
-      const existingLinks = ensureCaregiverAlertLinks(
-        currentProfile?.caregiverAlertLinks,
-        currentProfileId
-      );
+      if (!ready) {
+        showToast("Chargement des liens en cours. Réessaie dans un instant.");
+        return "";
+      }
+      const existingLinks = currentProfile.caregiverAlertLinks || [];
       const caregiverName = String(options.name || "").trim();
       const createdLink = {
         ...createCaregiverAlertLink(existingLinks.length, currentProfileId),
@@ -165,14 +206,11 @@ export default function useCaregiverAlerts({
       };
 
       updateCurrentProfile((profile) => {
-        const links = ensureCaregiverAlertLinks(
-          profile.caregiverAlertLinks,
-          profile.id
-        );
-
+        const assigned = assignCaregiverPedalKeys([...(profile.caregiverAlertLinks || []), createdLink], profile.caregiverPedalReservedKeys || []);
         return {
           ...profile,
-          caregiverAlertLinks: [...links, createdLink],
+          caregiverAlertLinks: assigned.links,
+          caregiverPedalReservedKeys: assigned.reserved,
           ...(options.select
             ? { selectedCaregiverAlertLinkId: createdLink.id }
             : {}),
@@ -181,7 +219,7 @@ export default function useCaregiverAlerts({
 
       return createdLink.id;
     },
-    [currentProfile?.caregiverAlertLinks, currentProfileId, updateCurrentProfile]
+    [currentProfile?.caregiverAlertLinks, currentProfileId, updateCurrentProfile, ready, showToast]
   );
 
   const deleteCaregiverAlertLink = useCallback(
@@ -189,7 +227,8 @@ export default function useCaregiverAlerts({
       updateCurrentProfile((profile) => {
         const links = ensureCaregiverAlertLinks(
           profile.caregiverAlertLinks,
-          profile.id
+          profile.id,
+          profile.caregiverPedalReservedKeys
         );
 
         if (links.length <= 1) {
@@ -199,6 +238,7 @@ export default function useCaregiverAlerts({
         return {
           ...profile,
           caregiverAlertLinks: links.filter((link) => link.id !== linkId),
+          caregiverPedalReservedKeys: assignCaregiverPedalKeys(links, profile.caregiverPedalReservedKeys || []).reserved,
         };
       });
     },
@@ -219,7 +259,8 @@ export default function useCaregiverAlerts({
       updateCurrentProfile((profile) => {
         const links = ensureCaregiverAlertLinks(
           profile.caregiverAlertLinks,
-          profile.id
+          profile.id,
+          profile.caregiverPedalReservedKeys
         );
 
         return {
@@ -255,33 +296,31 @@ export default function useCaregiverAlerts({
     [caregiverAlertTargets, showToast]
   );
 
-  const sendCaregiverAlert = useCallback(async () => {
-    if (caregiverAlertSending) return;
+  const sendToCaregiver = useCallback(async (target: CaregiverAlertTarget | null, pedal = false) => {
+    if (alarm.current.busy || Date.now()<alarm.current.blockedUntil) return;
 
-    if (enabledCaregiverAlertTargets.length === 0) {
-      showToast("Aucun aidant disponible pour Appel aidant");
+    if (!target || !target.enabled) {
+      showToast(pedal ? "Aucun auxiliaire n'est associé à cette pédale." : "Choisis l'aidant à prévenir");
       return;
     }
-
-    if (!selectedCaregiverAlertTarget) {
-      showToast("Choisis l'aidant à prévenir");
-      return;
-    }
+    const key=currentProfileId+":"+target.channel;
 
     try {
       setCaregiverAlertSending(true);
 
+      await alarm.current.click(key,async()=>{
       const response = await fetch(`${API_BASE}/api/caregiver-alert`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          channel: selectedCaregiverAlertTarget.channel,
-          accessKey: selectedCaregiverAlertTarget.accessKey || "",
+          channel: target.channel,
+          accessKey: target.accessKey || "",
           profileName: currentProfile?.firstName || currentProfile?.name || "",
           message: "J'ai besoin de mon aidant.",
         }),
+        signal: AbortSignal.timeout(20000),
       });
       const data = await response.json().catch(() => ({}));
 
@@ -291,13 +330,24 @@ export default function useCaregiverAlerts({
 
       const deliveredTo = Number(data?.deliveredTo || 0);
       const caregiverName =
-        selectedCaregiverAlertTarget.name || "l'aidant sélectionné";
+        target.name || "l'aidant sélectionné";
 
       if (deliveredTo > 0) {
         showToast(`Alarme envoyée à ${caregiverName}`);
       } else {
         showToast(`${caregiverName} n'est pas connecté`);
       }
+      return data.alert?.id || "";
+      },async(id)=>{
+        const response=await fetch(`${API_BASE}/api/caregiver-alert/finish`,{
+          method:"POST",headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({channel:target.channel,accessKey:target.accessKey||"",id}),
+          signal:AbortSignal.timeout(20000),
+        });
+        const data=await response.json();
+        if(!response.ok||!data.alert?.endedAt)throw Error(data.error||"La fin n’a pas été enregistrée. Réessaie.");
+        showToast("Intervention terminée. Alarme bloquée pendant 3 secondes.");
+      });
     } catch (error) {
       showToast(
         getCaregiverNetworkErrorMessage(
@@ -306,19 +356,30 @@ export default function useCaregiverAlerts({
         )
       );
     } finally {
+      setBlockedUntil(alarm.current.blockedUntil);
+      try {sessionStorage.setItem('mavoix-intervention-state',JSON.stringify({active:[...alarm.current.active],blockedUntil:alarm.current.blockedUntil}));}catch{/* Keep the in-memory state if storage is unavailable. */}
       setCaregiverAlertSending(false);
     }
   }, [
     caregiverAlertSending,
     currentProfile?.firstName,
     currentProfile?.name,
+    currentProfileId,
     enabledCaregiverAlertTargets.length,
     selectedCaregiverAlertTarget,
     showToast,
   ]);
+  const sendCaregiverAlert = useCallback(() => sendToCaregiver(selectedCaregiverAlertTarget), [sendToCaregiver, selectedCaregiverAlertTarget]);
+  const sendCaregiverPedalAlert = useCallback(async (functionKey: number) => {
+    try { await sendToCaregiver(await resolvePedalTarget(functionKey), true); }
+    catch (error) { showToast(error instanceof Error ? error.message : "Impossible de lire l'association de cette pédale."); }
+  }, [resolvePedalTarget, sendToCaregiver, showToast]);
 
   return {
+    pedalPairing,
     caregiverAlertSending,
+    caregiverInterventionActive:!!selectedCaregiverAlertTarget&&alarm.current.active.has(currentProfileId+":"+selectedCaregiverAlertTarget.channel),
+    caregiverAlarmCooldown:Math.max(0,Math.ceil((alarm.current.blockedUntil-Date.now())/1000)),
     caregiverAlertTargets,
     enabledCaregiverAlertTargets,
     selectedCaregiverAlertTarget,
@@ -329,6 +390,7 @@ export default function useCaregiverAlerts({
     regenerateCaregiverAlertLink,
     selectCaregiverAlertTarget,
     sendCaregiverAlert,
+    sendCaregiverPedalAlert,
     updateCaregiverAlertLink,
   };
 }

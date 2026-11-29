@@ -133,7 +133,7 @@ export default function useProfiles() {
           passwordProtected: false,
           locked: false,
           error:
-            "Les données médicales locales sont protégées, mais elles n'ont pas pu être chargées sur cet appareil.",
+            error instanceof Error ? error.message : "Impossible de lire les données locales. Les données sauvegardées sont conservées.",
         });
       }
     }
@@ -502,7 +502,7 @@ export default function useProfiles() {
       setPrivacyStatus({
         privateDataLoaded: true,
         protectedAtRest: true,
-        passwordProtected: true,
+        passwordProtected: Boolean(password),
         locked: false,
         error: "",
       });

@@ -120,7 +120,8 @@ export function ensureProfile(profile?: LegacyProfileInput): Profile {
     pinProtection: ensurePinProtection(profile?.pinProtection),
     caregiverAlertLinks: ensureCaregiverAlertLinks(
       profile?.caregiverAlertLinks,
-      profileId
+      profileId,
+      profile?.caregiverPedalReservedKeys
     ),
   };
 }

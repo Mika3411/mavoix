@@ -22,6 +22,7 @@ const PRIVATE_PROFILE_FIELDS = [
   "emergencyContacts",
   "pinProtection",
   "caregiverAlertLinks",
+  "caregiverPedalReservedKeys",
   "selectedCaregiverAlertLinkId",
 ] as const;
 
@@ -51,6 +52,8 @@ type EncryptedVault = {
 };
 
 let privacyKeyPromise: Promise<CryptoKey> | null = null;
+let saveRevision = 0;
+let committedSaveRevision = 0;
 
 export type LocalProfilesSnapshot = {
   profiles: Profile[];
@@ -227,10 +230,6 @@ async function getIndexedDbPrivacyKey() {
 
     await storeCryptoKey(database, key as CryptoKey);
 
-    if (legacyRawKey) {
-      window.localStorage.removeItem(LEGACY_LOCAL_PRIVACY_KEY);
-    }
-
     return key as CryptoKey;
   } finally {
     database.close();
@@ -324,6 +323,55 @@ async function decryptPrivatePayload(
     throw new Error("Mot de passe requis pour déverrouiller les données médicales.");
   }
 
+  if (!passwordProtected) {
+    // Reading an existing vault must never create or replace its encryption key.
+    // IndexedDB and the older localStorage fallback can contain different keys
+    // after a temporary storage failure. Try each existing key before giving up.
+    const candidates: CryptoKey[] = [];
+    if (canUseIndexedDb()) {
+      try {
+        const database = await openPrivacyKeyDatabase();
+        try {
+          const key = await readStoredCryptoKey(database);
+          if (key) candidates.push(key);
+        } finally {
+          database.close();
+        }
+      } catch {
+        // The legacy key may still be available when IndexedDB cannot be opened.
+      }
+    }
+    const legacyKey = window.localStorage.getItem(LEGACY_LOCAL_PRIVACY_KEY);
+    if (legacyKey) {
+      try {
+        candidates.push(await globalThis.crypto.subtle.importKey(
+          "raw", base64ToArrayBuffer(legacyKey), { name: "AES-GCM" }, false,
+          ["encrypt", "decrypt"]
+        ));
+      } catch {
+        // Keep trying existing keys if the legacy entry is malformed.
+      }
+    }
+    if (privacyKeyPromise) {
+      try { candidates.push(await privacyKeyPromise); } catch { /* retry stored keys */ }
+    }
+    for (const key of candidates) {
+      try {
+        const decrypted = await globalThis.crypto.subtle.decrypt(
+          { name: "AES-GCM", iv: new Uint8Array(base64ToArrayBuffer(vault.iv)) },
+          key, base64ToArrayBuffer(vault.data)
+        );
+        const payload = JSON.parse(new TextDecoder().decode(decrypted));
+        privacyKeyPromise = Promise.resolve(key);
+        return payload;
+      } catch {
+        // Do not mutate the vault or delete any key when decryption fails.
+      }
+    }
+    privacyKeyPromise = null;
+    throw new Error("Impossible de lire les données sauvegardées avec les clés disponibles sur cet appareil. Les données sont conservées.");
+  }
+
   const key =
     passwordProtected && vault.kdf
       ? await derivePasswordKey(
@@ -403,9 +451,11 @@ export function mergePrivateProfileData(
 
 export async function persistLocalProfiles(profiles: Profile[], password = "") {
   if (!canUseLocalStorage()) return false;
+  const revision = ++saveRevision;
 
   if (!canUseWebCrypto()) {
     window.localStorage.setItem(PUBLIC_PROFILES_KEY, JSON.stringify(profiles));
+    committedSaveRevision = revision;
     return false;
   }
 
@@ -418,8 +468,12 @@ export async function persistLocalProfiles(profiles: Profile[], password = "") {
   const encryptedVault = await encryptPrivatePayload(privatePayload, password);
   const publicProfiles = normalizedProfiles.map(stripPrivateProfileData);
 
+  // Encryption can finish out of order. Never replace a newer saved profile.
+  if (revision < committedSaveRevision) return true;
+
   window.localStorage.setItem(PRIVATE_VAULT_KEY, JSON.stringify(encryptedVault));
   window.localStorage.setItem(PUBLIC_PROFILES_KEY, JSON.stringify(publicProfiles));
+  committedSaveRevision = revision;
 
   return true;
 }
@@ -430,4 +484,33 @@ export function getPasswordProtectedVaultStatus() {
   } catch {
     return false;
   }
+}
+
+// New caregiver links can be saved independently of an unreadable medical vault.
+export type CaregiverRecoveryData = Pick<Profile, "caregiverAlertLinks" | "selectedCaregiverAlertLinkId" | "caregiverPedalReservedKeys">;
+const caregiverSaveRevisions = new Map<string, number>();
+
+export async function readCaregiverRecovery(profileId: string): Promise<CaregiverRecoveryData | null> {
+  const raw = window.localStorage.getItem(`maVoixCaregiverRecovery:${profileId}`);
+  if (!raw) return null;
+  const payload = await decryptPrivatePayload(JSON.parse(raw));
+  const saved = payload.profiles.find(profile => profile.id === profileId);
+  if (!saved || !Array.isArray(saved.caregiverAlertLinks)) return null;
+  return {
+    caregiverAlertLinks: saved.caregiverAlertLinks as Profile["caregiverAlertLinks"],
+    selectedCaregiverAlertLinkId: String(saved.selectedCaregiverAlertLinkId || ""),
+    ...(Array.isArray(saved.caregiverPedalReservedKeys) ? { caregiverPedalReservedKeys: saved.caregiverPedalReservedKeys as number[] } : {}),
+  };
+}
+
+export async function persistCaregiverRecovery(profileId: string, data: CaregiverRecoveryData) {
+  const revision = (caregiverSaveRevisions.get(profileId) || 0) + 1;
+  caregiverSaveRevisions.set(profileId, revision);
+  const vault = await encryptPrivatePayload({
+    version: 1,
+    savedAt: new Date().toISOString(),
+    profiles: [{ id: profileId, ...data }],
+  });
+  if (caregiverSaveRevisions.get(profileId) !== revision) return;
+  window.localStorage.setItem(`maVoixCaregiverRecovery:${profileId}`, JSON.stringify(vault));
 }

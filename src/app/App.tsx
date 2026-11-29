@@ -3,15 +3,17 @@ import { Capacitor } from "@capacitor/core";
 import useAudioRecording from "../features/speech/useAudioRecording";
 import useSpeech from "../features/speech/useSpeech";
 import CommunicationPage from "../features/communication/CommunicationPage";
+import useTalkTabs from "../features/communication/useTalkTabs";
 import usePhraseEditor from "../features/communication/usePhraseEditor";
 import CaregiverApkSharePage from "../features/caregivers/CaregiverApkSharePage";
 import CaregiverMessagesPage from "../features/caregivers/CaregiverMessagesPage";
 import useCaregiverAlerts from "../features/caregivers/useCaregiverAlerts";
+import { attachCaregiverPedalShortcut } from "../features/caregivers/caregiverPedalShortcut";
 import useCaregiverMessageStreams from "../features/caregivers/useCaregiverMessageStreams";
 import VoicePage from "../features/speech/VoicePage";
 import ProfileSettingsPage from "../features/profiles/settings/ProfileSettingsPage";
 import ProfileInfoPage from "../features/profiles/ProfileInfoPage";
-import NoticePage, { type SectionKey } from "../NoticePage";
+import NoticePage, { readNoticeSection, type SectionKey } from "../NoticePage";
 import DictionaryPage from "../features/dictionary/DictionaryPage";
 import {
   AppFooterNavigation,
@@ -25,6 +27,9 @@ import { AVAILABLE_ICONS, getCategoryBackground } from "../data";
 import { createStyles, getActiveTheme } from "../themes";
 import useProfiles from "../features/profiles/useProfiles";
 import { normalizePhoneForSms } from "../shared/phone";
+import useStoredState from "../shared/useStoredState";
+import usePageScroll from "./navigation/usePageScroll";
+import { readAppPage } from "./navigation/navigationState";
 
 function getSafeCssColor(value: unknown, fallback: string) {
   const color = typeof value === "string" ? value.trim() : "";
@@ -44,8 +49,7 @@ function getInitialViewportHeight() {
 }
 
 export default function App() {
-  const [page, setPage] = useState("communication");
-  const [text, setText] = useState("");
+  const [page, setPage] = useStoredState("session", "maVoixCurrentPage", "communication", readAppPage);
 
   const [selectedSmsContactId, setSelectedSmsContactId] = useState("");
 
@@ -55,7 +59,7 @@ export default function App() {
   const [viewportHeight, setViewportHeight] = useState(getInitialViewportHeight);
   const [isPhraseEditMode, setIsPhraseEditMode] = useState(false);
   const [noticeInitialSection, setNoticeInitialSection] =
-    useState<SectionKey>("sommaire");
+    useStoredState<SectionKey>("session", "maVoixNoticeSection", "sommaire", readNoticeSection);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
@@ -95,6 +99,11 @@ export default function App() {
     importAllProfiles,
   } = useProfiles();
 
+  const { text, setText, tabs, activeTabId, addTab, selectTab, closeTab, saveFailed, canUndo, canRedo, undo, redo, undoLabel, redoLabel } = useTalkTabs(currentProfileId);
+  const pageContentRef = usePageScroll(JSON.stringify([
+    currentProfileId, page, page === "reglages" ? activeTabId : null,
+  ]));
+
   const availableSmsContacts = useMemo(
     () =>
       emergencyContacts.filter(
@@ -125,7 +134,10 @@ export default function App() {
     openDesktopUpdateDownload,
   } = useDesktopUpdates({ showToast });
   const {
+    pedalPairing,
     caregiverAlertSending,
+    caregiverInterventionActive,
+    caregiverAlarmCooldown,
     caregiverAlertTargets,
     selectedCaregiverAlertTarget,
     selectedCaregiverAlertTargetId,
@@ -135,14 +147,23 @@ export default function App() {
     regenerateCaregiverAlertLink,
     selectCaregiverAlertTarget,
     sendCaregiverAlert,
+    sendCaregiverPedalAlert,
     updateCaregiverAlertLink,
   } = useCaregiverAlerts({
+    privateDataLoaded: privacyStatus.privateDataLoaded,
     currentProfile,
     currentProfileId,
     downloadDevice,
     updateCurrentProfile,
     showToast,
   });
+  const pedalAlertRef = useRef(sendCaregiverAlert);
+  pedalAlertRef.current = sendCaregiverAlert;
+  const assignedPedalAlertRef = useRef(sendCaregiverPedalAlert);
+  assignedPedalAlertRef.current = sendCaregiverPedalAlert;
+  useEffect(() => attachCaregiverPedalShortcut(window, () => pedalAlertRef.current(), Date.now,
+    key => assignedPedalAlertRef.current(key), window.maVoixDesktopApp), []);
+
   const {
     markCaregiverMessagesRead,
     refreshCaregiverUnreadCount,
@@ -177,6 +198,33 @@ export default function App() {
     audioMap,
     setText,
   });
+
+  function openNewTalkTab() {
+    stopDictation();
+    addTab();
+    setPage("reglages");
+  }
+
+  const talkTabs = {
+    tabs,
+    activeTabId,
+    saveFailed,
+    canUndo,
+    canRedo,
+    undoLabel,
+    redoLabel,
+    onUndo: undo,
+    onRedo: redo,
+    onAdd: openNewTalkTab,
+    onSelect: (id: number) => {
+      if (id !== activeTabId) stopDictation();
+      selectTab(id);
+    },
+    onClose: (id: number) => {
+      if (id === activeTabId) stopDictation();
+      closeTab(id);
+    },
+  };
 
   const {
     recordingPhraseId,
@@ -594,6 +642,8 @@ export default function App() {
     moreMenuRef,
     unreadCaregiverMessageCount,
     caregiverAlertSending,
+    caregiverInterventionActive,
+    caregiverAlarmCooldown,
     selectedCaregiverAlertTargetName: selectedCaregiverAlertTarget
       ? selectedCaregiverAlertTarget.name || "aidant"
       : "",
@@ -648,6 +698,7 @@ export default function App() {
           }}
         >
           <div
+            ref={pageContentRef}
             style={{
               flex: 1,
               overflowY: "auto",
@@ -714,6 +765,7 @@ export default function App() {
           <NoticePage
             styles={styles}
             initialSection={noticeInitialSection}
+            onSectionChange={setNoticeInitialSection}
           />
         ) : page === "dictionnaire" ? (
           <DictionaryPage styles={styles} />
@@ -746,7 +798,9 @@ export default function App() {
           />
         ) : (
           <ProfileSettingsPage
+            pedalPairing={pedalPairing}
             styles={styles}
+            talkTabs={talkTabs}
             page={page}
             currentProfile={currentProfile}
             updateCurrentProfileField={updateCurrentProfileField}
@@ -820,6 +874,8 @@ export default function App() {
       {!isFooterNavLayout && !isNativeApp && (
         <FloatingCaregiverAlertButton
           caregiverAlertSending={caregiverAlertSending}
+          caregiverInterventionActive={caregiverInterventionActive}
+          caregiverAlarmCooldown={caregiverAlarmCooldown}
           selectedCaregiverAlertTargetName={
             selectedCaregiverAlertTarget
               ? selectedCaregiverAlertTarget.name || "aidant"

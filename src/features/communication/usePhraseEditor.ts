@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { generateId } from "../../data";
+import useStoredState from "../../shared/useStoredState";
 import type {
   Category,
   Phrase,
@@ -49,7 +50,9 @@ export default function usePhraseEditor({
 }: UsePhraseEditorOptions) {
   const [label, setLabel] = useState("");
   const [category, setCategory] = useState("Général");
-  const [filter, setFilter] = useState("Toutes");
+  const [filter, setFilter] = useStoredState("session", "maVoixCategoryFilter", "Toutes", (value) =>
+    typeof value === "string" ? value : "Toutes"
+  );
   const [newCategoryName, setNewCategoryName] = useState("");
   const [newCategoryIcon, setNewCategoryIcon] = useState("💬");
   const [selectedPhraseId, setSelectedPhraseId] = useState<string | null>(null);

@@ -72,6 +72,7 @@
       "public/icon-512.png",
       "package.json"
     ],
+    "asarUnpack": ["electron/read-pedal-bindings.ps1"],
     "win": {
       "icon": "build-resources/icon.ico",
       "target": [

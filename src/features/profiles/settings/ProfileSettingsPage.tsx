@@ -1,7 +1,11 @@
 import type { CSSProperties } from "react";
 
 import React from "react";
+import { PedalPairingCard } from '../../caregivers/PedalPairingCard';
+import type { PedalPairingState } from '../../caregivers/usePedalPairing';
 import TalkPage from "../../communication/TalkPage";
+import type { TalkControls } from "../../communication/TalkTabs";
+import useStoredState from "../../../shared/useStoredState";
 import { formatTextSmart } from "../../dictionary/textFormatting";
 import { createCompactCardStyle } from "../../../ui/layout/profileCardStyles";
 import type { SectionKey } from "../../../NoticePage";
@@ -31,6 +35,7 @@ const CONFIG_SECTIONS = [
 type ConfigSectionId = (typeof CONFIG_SECTIONS)[number]["id"];
 
 type ProfileSettingsPageProps = {
+  pedalPairing: PedalPairingState;
   styles: StyleMap;
   page: string;
   currentProfile: Profile;
@@ -76,6 +81,7 @@ type ProfileSettingsPageProps = {
   openNoticeSection: (section?: SectionKey) => void;
   text: string;
   setText: StateSetter<string>;
+  talkTabs: TalkControls;
   isListening: boolean;
   stopDictation: () => void;
   startDictation: () => void;
@@ -172,7 +178,9 @@ export default function ProfileSettingsPage(props: ProfileSettingsPageProps) {
   } = props;
   const [showDeleteConfirm, setShowDeleteConfirm] = React.useState(false);
   const [configSection, setConfigSection] =
-    React.useState<ConfigSectionId>("identite");
+    useStoredState<ConfigSectionId>("session", "maVoixConfigSection", "identite", (value) =>
+      CONFIG_SECTIONS.some((section) => section.id === value) ? value as ConfigSectionId : "identite"
+    );
   const isCompactLayout =
     typeof window !== "undefined" && window.innerWidth <= 640;
 
@@ -220,13 +228,13 @@ export default function ProfileSettingsPage(props: ProfileSettingsPageProps) {
     try {
       setPrivacyActionLoading(true);
       setPrivacyActionMessage("");
-      await unlockPrivateData?.(privacyUnlockPassword);
+      await unlockPrivateData?.(privacyStatus.passwordProtected ? privacyUnlockPassword : "");
       setPrivacyUnlockPassword("");
-      setPrivacyActionMessage("Données médicales déverrouillées.");
+      setPrivacyActionMessage("Données sauvegardées chargées.");
     } catch (error) {
       setPrivacyActionMessage(
         error instanceof Error
-          ? "Mot de passe incorrect ou coffre illisible."
+          ? (privacyStatus.passwordProtected ? "Mot de passe incorrect ou coffre illisible." : error.message)
           : "Impossible de déverrouiller les données."
       );
     } finally {
@@ -1501,6 +1509,7 @@ export default function ProfileSettingsPage(props: ProfileSettingsPageProps) {
               overflow: "hidden",
             }}
           >
+            <PedalPairingCard pairing={props.pedalPairing} styles={styles} />
             {caregiverAlertLinks.map((link, index) => (
               <div
                 key={link.id}
@@ -1734,7 +1743,11 @@ export default function ProfileSettingsPage(props: ProfileSettingsPageProps) {
             >
               <strong>Confidentialité locale</strong>
               <br />
-              {!privacyStatus?.privateDataLoaded
+              {privacyStatus?.error
+                ? "Les données sauvegardées n'ont pas pu être chargées."
+                : privacyStatus?.locked
+                ? "Les données sauvegardées sont verrouillées."
+                : !privacyStatus?.privateDataLoaded
                 ? "Chargement des données médicales protégées..."
                 : privacyStatus?.passwordProtected
                 ? "Les données médicales sont verrouillées par un mot de passe local non stocké."
@@ -1755,6 +1768,17 @@ export default function ProfileSettingsPage(props: ProfileSettingsPageProps) {
                 </div>
               ) : null}
             </div>
+
+            {!privacyStatus?.passwordProtected && !privacyStatus?.privateDataLoaded && privacyStatus?.error ? (
+              <button
+                type="button"
+                style={securityPrimaryButtonStyle}
+                onClick={handleUnlockPrivateData}
+                disabled={privacyActionLoading}
+              >
+                {privacyActionLoading ? "Nouvelle tentative..." : "Réessayer le chargement"}
+              </button>
+            ) : null}
 
             {privacyStatus?.passwordProtected && privacyStatus?.locked ? (
               <div style={{ display: "grid", gap: 10, marginBottom: 14 }}>
@@ -1971,6 +1995,7 @@ export default function ProfileSettingsPage(props: ProfileSettingsPageProps) {
     return (
       <TalkPage
         styles={styles}
+        talkTabs={props.talkTabs}
         currentProfile={currentProfile}
         currentProfileId={currentProfileId}
         text={text}
