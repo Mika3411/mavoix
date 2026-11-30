@@ -280,3 +280,64 @@ describe("french punctuation spacing", () => {
     expect(text).toBe("Il est 14:30");
   });
 });
+
+describe("typing an e-mail address", () => {
+  function typeChars(input: string) {
+    let text = "";
+    for (const ch of input) {
+      const next = text + ch;
+      text = formatTextSmartWithSelection(next, next.length, next.length, { previousValue: text }).text;
+    }
+    return text;
+  }
+
+  it("keeps the address intact when typed letter by letter", () => {
+    expect(typeChars("mail: a.b@site.fr!")).toBe("Mail : a.b@site.fr !");
+    expect(typeChars("mon mail est jean.pierre.dupont@gmail.com merci")).toBe(
+      "Mon mail est jean.pierre.dupont@gmail.com merci"
+    );
+    expect(typeChars("thorez.m@hotmail.fr")).toBe("thorez.m@hotmail.fr");
+  });
+
+  it("still spaces a normal sentence after a full stop", () => {
+    expect(typeChars("fin.début")).toBe("Fin. Début");
+  });
+});
+
+describe("abbreviations validated by brackets, quotes and symbols", () => {
+  function typeChars(input: string) {
+    let text = "";
+    for (const ch of input) {
+      const next = text + ch;
+      text = formatTextSmartWithSelection(next, next.length, next.length, { previousValue: text }).text;
+    }
+    return text;
+  }
+
+  it("expands an abbreviation closed by a bracket, quote or symbol", () => {
+    expect(typeChars('il a dit "bjr"')).toBe('Il a dit "bonjour"');
+    expect(typeChars("test (bjr)")).toBe("Test (bonjour)");
+    expect(typeChars("test [bjr]")).toBe("Test [bonjour]");
+    expect(typeChars("test {bjr}")).toBe("Test {bonjour}");
+    expect(typeChars("test <bjr>")).toBe("Test <bonjour>");
+    expect(typeChars("a|bjr|")).toBe("A|bonjour|");
+    expect(typeChars("dsl/")).toBe("Désolé/");
+  });
+
+  it("does not split words joined by an apostrophe or a hyphen", () => {
+    expect(typeChars("dsl-")).toBe("Dsl-");
+  });
+});
+
+describe("no spaces just inside brackets and quotes", () => {
+  it("removes spaces after an opening and before a closing mark", () => {
+    expect(formatTextSmart("test ( oui ) ok")).toBe("Test (oui) ok");
+    expect(formatTextSmart("test [ a ] { b } < x > ok")).toBe("Test [a] {b} <x> ok");
+    expect(formatTextSmart('il a dit " salut " et " merci "')).toBe('Il a dit "salut" et "merci"');
+    expect(formatTextSmart("(vraiment ?)")).toBe("(vraiment ?)");
+  });
+
+  it("leaves comparisons alone", () => {
+    expect(formatTextSmart("si a < b et x > y")).toBe("Si a < b et x > y");
+  });
+});

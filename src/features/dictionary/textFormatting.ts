@@ -116,8 +116,12 @@ export const BUILT_IN_FRENCH_ABBREVIATIONS: Record<string, string> = {
   ya: "il y a",
 };
 
-const ABBREVIATION_PREFIX_BOUNDARY = "(?:[\\s\\n({]|\\[|\\{)";
-const ABBREVIATION_SUFFIX_BOUNDARY = "(?:[\\s\\n,;:.!?)]|\\]|\\})";
+// Characters that end a word and validate an abbreviation: spaces,
+// punctuation, brackets, quotes and symbols such as | / * + = & #.
+const ABBREVIATION_DELIMITER_CHARS = "\\s,;:.!?()\\[\\]{}<>\"«»“”|/\\\\*+=&#~";
+const ABBREVIATION_DELIMITER_PATTERN = new RegExp(`[${ABBREVIATION_DELIMITER_CHARS}]`);
+const ABBREVIATION_PREFIX_BOUNDARY = `(?:[${ABBREVIATION_DELIMITER_CHARS}])`;
+const ABBREVIATION_SUFFIX_BOUNDARY = `(?:[${ABBREVIATION_DELIMITER_CHARS}])`;
 const FRENCH_WORD_PATTERN = "[a-zA-ZÀ-ÿ'’-]+";
 const CUSTOM_ABBREVIATION_STORAGE_KEY = "maVoixCustomAbbreviations";
 
@@ -1341,6 +1345,13 @@ function protectAddressTextSegments(value: string) {
 
 function normalizeSmartSpacing(value: string) {
   return value
+    // No spaces just inside (), [], {}, <> or "" pairs: "( mot )" -> "(mot)".
+    .replace(/\([ \t]*([^()\n]*?)[ \t]*\)/g, "($1)")
+    .replace(/\[[ \t]*([^[\]\n]*?)[ \t]*\]/g, "[$1]")
+    .replace(/\{[ \t]*([^{}\n]*?)[ \t]*\}/g, "{$1}")
+    // Only single-word <...> so comparisons like "a < b et c > d" stay.
+    .replace(/<[ \t]*([^<>\s]*)[ \t]*>/g, "<$1>")
+    .replace(/"[ \t]*([^"\n]*?)[ \t]*"/g, '"$1"')
     .replace(/[ \t]+([,.])/g, "$1")
     // French typography: a space before ; ! ? and : ("?!" stays grouped,
     // and times like 14:30 keep no space).
@@ -1381,7 +1392,7 @@ function findNewAbbreviationBoundaryIndexes(
   const boundaryIndexes = new Set<number>();
 
   for (let index = prefixLength; index < insertedEnd; index += 1) {
-    if (/[\s,;:.!?)]|\]|\}/.test(nextValue[index])) {
+    if (ABBREVIATION_DELIMITER_PATTERN.test(nextValue[index])) {
       boundaryIndexes.add(index);
     }
   }
@@ -1389,10 +1400,28 @@ function findNewAbbreviationBoundaryIndexes(
   return boundaryIndexes;
 }
 
+// While an e-mail is typed letter by letter, "jean.d" is first spaced and
+// capitalised like a sentence ("jean. D"). Once the "@" arrives, glue it back.
+function repairSplitEmailAddresses(value: string) {
+  const splitEmail =
+    /(^|[\s(<«"'])([A-Za-z0-9_%+-]+(?:\.[A-Za-z0-9_%+-]+)*)\. ([A-Za-z0-9_%+-][A-Za-z0-9._%+-]*@)/;
+  let repaired = value;
+  for (let guard = 0; guard < 20 && splitEmail.test(repaired); guard += 1) {
+    repaired = repaired.replace(
+      splitEmail,
+      (_match, before: string, head: string, tail: string) =>
+        `${before}${head.toLowerCase()}.${tail.charAt(0).toLowerCase()}${tail.slice(1)}`
+    );
+  }
+  return repaired;
+}
+
 export function formatTextSmart(value: string, options: FormatTextSmartOptions = {}) {
   if (!value) return value;
 
-  const protectedAddresses = protectAddressTextSegments(String(value));
+  const protectedAddresses = protectAddressTextSegments(
+    repairSplitEmailAddresses(String(value))
+  );
   const normalizedSpacing = normalizeSmartSpacing(protectedAddresses.text);
   const abbreviationOptions =
     options.previousValue === undefined
