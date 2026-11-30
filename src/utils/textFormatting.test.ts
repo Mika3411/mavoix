@@ -69,13 +69,13 @@ describe("text formatting", () => {
   });
 
   it("fixes spacing around punctuation without requiring final expansion", () => {
-    expect(formatTextSmart("bonjour,ca va?oui")).toBe("Bonjour, ça va? Oui");
+    expect(formatTextSmart("bonjour,ca va?oui")).toBe("Bonjour, ça va ? Oui");
   });
 
   it("does not add spaces between consecutive punctuation marks", () => {
     expect(formatTextSmart("attends...quoi")).toBe("Attends... Quoi");
-    expect(formatTextSmart("non!!!stop")).toBe("Non!!! Stop");
-    expect(formatTextSmart("vrai!?oui")).toBe("Vrai!? Oui");
+    expect(formatTextSmart("non!!!stop")).toBe("Non !!! Stop");
+    expect(formatTextSmart("vrai!?oui")).toBe("Vrai !? Oui");
   });
 
   it("does not add spaces inside email or web addresses", () => {
@@ -90,7 +90,7 @@ describe("text formatting", () => {
       "Va sur https://www.blablabla.com, merci"
     );
     expect(formatTextSmart("site www.blablabla.com!ok")).toBe(
-      "Site www.blablabla.com! Ok"
+      "Site www.blablabla.com ! Ok"
     );
   });
 
@@ -108,9 +108,9 @@ describe("text formatting", () => {
     const result = formatTextSmartWithSelection("salut!?ca", 7);
 
     expect(result).toEqual({
-      text: "Salut!? Ca",
-      selectionStart: 8,
-      selectionEnd: 8,
+      text: "Salut !? Ca",
+      selectionStart: 9,
+      selectionEnd: 9,
     });
   });
 
@@ -245,5 +245,38 @@ describe("space before colon", () => {
 
   it("keeps the comma and full stop without a space before them", () => {
     expect(formatTextSmart("bonjour , ça va .")).toBe("Bonjour, ça va.");
+  });
+});
+
+describe("french punctuation spacing", () => {
+  it("adds a space before ; ! ? and :", () => {
+    expect(formatTextSmart("attends; je viens")).toBe("Attends ; je viens");
+    expect(formatTextSmart("tu viens? oui!")).toBe("Tu viens ? Oui !");
+    expect(formatTextSmart("quoi?!")).toBe("Quoi ?!");
+    expect(formatTextSmart("vraiment...?")).toBe("Vraiment... ?");
+    expect(formatTextSmart("(vraiment?)")).toBe("(vraiment ?)");
+  });
+
+  it("adds spaces inside french quotes", () => {
+    expect(formatTextSmart("il a dit «bonjour»")).toBe("Il a dit « bonjour »");
+  });
+
+  it("leaves times, numbers, addresses and smileys alone", () => {
+    expect(formatTextSmart("il est 14:30")).toBe("Il est 14:30");
+    expect(formatTextSmart("il fait 3,5 degrés")).toBe("Il fait 3,5 degrés");
+    expect(formatTextSmart("va sur https://www.site.fr/page?id=3 merci")).toBe(
+      "Va sur https://www.site.fr/page?id=3 merci"
+    );
+    expect(formatTextSmart("super ;)")).toBe("Super ;)");
+    expect(formatTextSmart("trop bien :-)")).toBe("Trop bien :-)");
+  });
+
+  it("keeps a typed time glued while typing", () => {
+    let text = "";
+    for (const ch of "il est 14:30") {
+      const next = text + ch;
+      text = formatTextSmartWithSelection(next, next.length, next.length, { previousValue: text }).text;
+    }
+    expect(text).toBe("Il est 14:30");
   });
 });

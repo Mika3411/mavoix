@@ -1341,10 +1341,30 @@ function protectAddressTextSegments(value: string) {
 
 function normalizeSmartSpacing(value: string) {
   return value
-    .replace(/[ \t]+([,;.!?])/g, "$1")
-    // French typography: a space before ":" (but not in times like 14:30).
-    .replace(/([^\s\d:])[ \t]*:/g, "$1 :")
-    .replace(/([,;:.!?])(?=[^\s,;:.!?])/g, "$1 ")
+    .replace(/[ \t]+([,.])/g, "$1")
+    // French typography: a space before ; ! ? and : ("?!" stays grouped,
+    // and times like 14:30 keep no space).
+    .replace(/([^\s;:!?])[ \t]*([;!?])/g, "$1 $2")
+    .replace(/([^\s;:!?])([ \t]*):/g, (match, previous: string, spaces: string, offset: number, source: string) => {
+      const next = source[offset + match.length] || "";
+      // Keep "14:30" and "https://" glued.
+      if (next === "/" || (!spaces && /\d/.test(previous) && (next === "" || /\d/.test(next)))) {
+        return `${previous}:`;
+      }
+      return `${previous} :`;
+    })
+    .replace(/«[ \t]*(?=\S)/g, "« ")
+    .replace(/(\S)[ \t]*»/g, "$1 »")
+    .replace(/([,;:.!?])(?=[^\s,;:.!?])/g, (mark: string, _m: string, offset: number, source: string) => {
+      const previous = source[offset - 1] || "";
+      const next = source[offset + 1] || "";
+      // Leave numbers (14:30, 3,5), "://" and smileys (:) ;-) :() untouched.
+      if (/\d/.test(previous) && /\d/.test(next) && /[:,.]/.test(mark)) return mark;
+      if (mark === ":" && next === "/") return mark;
+      if (/[)\]}»"]/.test(next)) return mark;
+      if (/[:;]/.test(mark) && /[-'()]/.test(next)) return mark;
+      return `${mark} `;
+    })
     .replace(/ {2,}/g, " ")
     .replace(/\n{3,}/g, "\n\n");
 }
