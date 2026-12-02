@@ -1,0 +1,174 @@
+name: Ma Voix Aidant iPhone
+
+# - Every push touching ios-aidant/ compiles the app (no signing) to catch errors.
+# - "Run workflow" with upload=true (or a push to main touching
+#   .github/aidant-testflight-trigger/) signs it and sends it to TestFlight.
+#   Needs the App Store Connect app "Ma Voix Aidant" (fr.thorez.mavoix.aidant)
+#   to exist, and reuses the secrets of the Ma Voix TestFlight workflow.
+
+on:
+  push:
+    paths:
+      - "ios-aidant/**"
+      - ".github/workflows/aidant-ios.yml"
+      - ".github/aidant-testflight-trigger/**"
+  workflow_dispatch:
+    inputs:
+      upload:
+        description: "Envoyer sur TestFlight"
+        type: boolean
+        default: false
+      critical:
+        description: "Alertes critiques (seulement apres accord d'Apple)"
+        type: boolean
+        default: false
+
+env:
+  APP_IDENTIFIER: fr.thorez.mavoix.aidant
+
+jobs:
+  build:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          cd ios-aidant && xcodegen generate
+
+      - name: Compile for the simulator
+        run: |
+          set -o pipefail
+          xcodebuild build \
+            -project ios-aidant/MaVoixAidant.xcodeproj \
+            -scheme MaVoixAidant \
+            -configuration Debug \
+            -destination "generic/platform=iOS Simulator" \
+            CODE_SIGNING_ALLOWED=NO \
+            | tee xcodebuild-aidant-build.log
+
+      - name: Upload log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aidant-build-log
+          path: xcodebuild-aidant-build.log
+          if-no-files-found: ignore
+
+  testflight:
+    needs: build
+    if: >-
+      (github.event_name == 'workflow_dispatch' && inputs.upload) ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+       contains(join(github.event.commits.*.modified, ','), '.github/aidant-testflight-trigger'))
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          cd ios-aidant
+          if [ "${{ inputs.critical }}" = "true" ]; then
+            sed -i '' 's/MAVOIX_CRITICAL_ALERTS: "NO"/MAVOIX_CRITICAL_ALERTS: "YES"/' project.yml
+            sed -i '' 's#Config/Aidant.entitlements#Config/AidantCritical.entitlements#' project.yml
+          fi
+          for f in Config/Aidant.entitlements Config/AidantCritical.entitlements; do
+            /usr/libexec/PlistBuddy -c "Set :aps-environment production" "$f"
+          done
+          xcodegen generate
+
+      - name: Prepare Apple team id
+        env:
+          APPLE_TEAM_ID_SECRET: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          echo "APPLE_TEAM_ID=$(printf "%s" "$APPLE_TEAM_ID_SECRET" | tr -d '[:space:]')" >> "$GITHUB_ENV"
+
+      - name: Install distribution certificate and API key
+        env:
+          BUILD_CERTIFICATE_BASE64: ${{ secrets.BUILD_CERTIFICATE_BASE64 }}
+          P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
+          KEYCHAIN_PASSWORD: ${{ secrets.KEYCHAIN_PASSWORD }}
+          API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
+        run: |
+          CERTIFICATE_PATH="$RUNNER_TEMP/build_certificate.p12"
+          KEYCHAIN_PATH="$RUNNER_TEMP/app-signing.keychain-db"
+          echo -n "$BUILD_CERTIFICATE_BASE64" | base64 --decode -o "$CERTIFICATE_PATH"
+          security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security import "$CERTIFICATE_PATH" -P "$P12_PASSWORD" -A -t cert -f pkcs12 -k "$KEYCHAIN_PATH"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN_PATH"
+          security list-keychain -d user -s "$KEYCHAIN_PATH"
+
+          mkdir -p "$HOME/.appstoreconnect/private_keys"
+          KEY_PATH="$HOME/.appstoreconnect/private_keys/AuthKey_$API_KEY_ID.p8"
+          echo -n "$API_KEY_BASE64" | base64 --decode -o "$KEY_PATH"
+          echo "API_KEY_PATH=$KEY_PATH" >> "$GITHUB_ENV"
+
+      # Automatic signing with the App Store Connect API key: Xcode registers the
+      # App ID (push, time-sensitive, associated domains) and makes the profiles.
+      - name: Archive
+        env:
+          API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+        run: |
+          set -o pipefail
+          xcodebuild archive \
+            -project ios-aidant/MaVoixAidant.xcodeproj \
+            -scheme MaVoixAidant \
+            -configuration Release \
+            -destination generic/platform=iOS \
+            -archivePath build/MaVoixAidant.xcarchive \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$API_KEY_PATH" \
+            -authenticationKeyID "$API_KEY_ID" \
+            -authenticationKeyIssuerID "$API_ISSUER_ID" \
+            DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
+            CODE_SIGN_STYLE=Automatic \
+            CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
+            | tee xcodebuild-aidant-archive.log
+
+      - name: Export and upload to TestFlight
+        env:
+          API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+        run: |
+          set -o pipefail
+          cat > ExportOptions.plist <<EOF
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>method</key><string>app-store-connect</string>
+            <key>teamID</key><string>$APPLE_TEAM_ID</string>
+            <key>signingStyle</key><string>automatic</string>
+            <key>destination</key><string>export</string>
+          </dict>
+          </plist>
+          EOF
+          xcodebuild -exportArchive \
+            -archivePath build/MaVoixAidant.xcarchive \
+            -exportOptionsPlist ExportOptions.plist \
+            -exportPath build/ipa \
+            -allowProvisioningUpdates \
+            -authenticationKeyPath "$API_KEY_PATH" \
+            -authenticationKeyID "$API_KEY_ID" \
+            -authenticationKeyIssuerID "$API_ISSUER_ID" \
+            | tee xcodebuild-aidant-export.log
+          IPA_PATH=$(find build/ipa -name "*.ipa" -print -quit)
+          xcrun altool --upload-app -f "$IPA_PATH" -t ios \
+            --apiKey "$API_KEY_ID" --apiIssuer "$API_ISSUER_ID"
+
+      - name: Upload logs and IPA
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: aidant-testflight
+          path: |
+            xcodebuild-aidant-archive.log
+            xcodebuild-aidant-export.log
+            build/ipa/*.ipa
+          if-no-files-found: ignore
