@@ -26,6 +26,7 @@ import useDesktopUpdates from "../features/updates/useDesktopUpdates";
 import { AVAILABLE_ICONS, getCategoryBackground } from "../data";
 import { createStyles, getActiveTheme } from "../themes";
 import useProfiles from "../features/profiles/useProfiles";
+import { useDeviceLink } from "../features/sync/useDeviceLink";
 import { normalizePhoneForSms } from "../shared/phone";
 import useStoredState from "../shared/useStoredState";
 import usePageScroll from "./navigation/usePageScroll";
@@ -66,6 +67,7 @@ export default function App() {
 
   const {
     profiles,
+    setProfiles,
     currentProfileId,
     setCurrentProfileId,
     currentProfile,
@@ -155,6 +157,14 @@ export default function App() {
     currentProfileId,
     downloadDevice,
     updateCurrentProfile,
+    showToast,
+  });
+  const deviceLink = useDeviceLink({
+    profiles,
+    setProfiles,
+    currentProfile,
+    setCurrentProfileId,
+    privateDataLoaded: privacyStatus.privateDataLoaded,
     showToast,
   });
   const pedalAlertRef = useRef(sendCaregiverAlert);
@@ -799,6 +809,7 @@ export default function App() {
         ) : (
           <ProfileSettingsPage
             pedalPairing={pedalPairing}
+            deviceLink={deviceLink}
             styles={styles}
             talkTabs={talkTabs}
             page={page}

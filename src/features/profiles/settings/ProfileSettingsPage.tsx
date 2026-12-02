@@ -2,6 +2,8 @@ import type { CSSProperties } from "react";
 
 import React from "react";
 import { PedalPairingCard } from '../../caregivers/PedalPairingCard';
+import { DeviceLinkCard } from '../../sync/DeviceLinkCard';
+import type { DeviceLinkState } from '../../sync/useDeviceLink';
 import type { PedalPairingState } from '../../caregivers/usePedalPairing';
 import TalkPage from "../../communication/TalkPage";
 import type { TalkControls } from "../../communication/TalkTabs";
@@ -36,6 +38,7 @@ type ConfigSectionId = (typeof CONFIG_SECTIONS)[number]["id"];
 
 type ProfileSettingsPageProps = {
   pedalPairing: PedalPairingState;
+  deviceLink: DeviceLinkState;
   styles: StyleMap;
   page: string;
   currentProfile: Profile;
@@ -1436,6 +1439,7 @@ export default function ProfileSettingsPage(props: ProfileSettingsPageProps) {
 
         {configSection === "securite" ? (
           <>
+        <DeviceLinkCard link={props.deviceLink} styles={styles} />
         <div style={compactCard}>
           <h2 style={styles.sectionTitle}>Données administratives sensibles</h2>
 
