@@ -109,12 +109,31 @@ jobs:
           echo -n "$API_KEY_BASE64" | base64 --decode -o "$KEY_PATH"
           echo "API_KEY_PATH=$KEY_PATH" >> "$GITHUB_ENV"
 
-      # Automatic signing with the App Store Connect API key: Xcode registers the
-      # App ID (push, time-sensitive, associated domains) and makes the profiles.
-      - name: Archive
+      # The App Store Connect API key registers the App ID, enables push /
+      # time-sensitive / associated domains, and makes an App Store profile for
+      # the distribution certificate already used by Ma Voix (no device needed).
+      - name: App ID and provisioning profile
         env:
           API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
           API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+          P12_PASSWORD: ${{ secrets.P12_PASSWORD }}
+        run: |
+          SERIAL=$(openssl pkcs12 -in "$RUNNER_TEMP/build_certificate.p12" -nokeys -passin env:P12_PASSWORD 2>/dev/null \
+            | openssl x509 -noout -serial | cut -d= -f2)
+          echo "Certificate serial: $SERIAL"
+          ENTITLEMENTS=$(grep -o 'Config/[A-Za-z]*\.entitlements' ios-aidant/project.yml | head -1)
+          node .github/scripts/aidant-asc-profile.mjs "$APP_IDENTIFIER" "$SERIAL" "ios-aidant/$ENTITLEMENTS" >> "$GITHUB_ENV"
+          cat "ios-aidant/$ENTITLEMENTS"
+
+      - name: Install provisioning profile
+        run: |
+          mkdir -p "$HOME/Library/MobileDevice/Provisioning Profiles"
+          security cms -D -i "$PROFILE_PATH" > "$RUNNER_TEMP/aidant-profile.plist"
+          PROFILE_UUID=$(/usr/libexec/PlistBuddy -c "Print UUID" "$RUNNER_TEMP/aidant-profile.plist")
+          cp "$PROFILE_PATH" "$HOME/Library/MobileDevice/Provisioning Profiles/$PROFILE_UUID.mobileprovision"
+          /usr/libexec/PlistBuddy -c "Print Entitlements" "$RUNNER_TEMP/aidant-profile.plist"
+
+      - name: Archive
         run: |
           set -o pipefail
           xcodebuild archive \
@@ -123,12 +142,10 @@ jobs:
             -configuration Release \
             -destination generic/platform=iOS \
             -archivePath build/MaVoixAidant.xcarchive \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$API_KEY_PATH" \
-            -authenticationKeyID "$API_KEY_ID" \
-            -authenticationKeyIssuerID "$API_ISSUER_ID" \
             DEVELOPMENT_TEAM="$APPLE_TEAM_ID" \
-            CODE_SIGN_STYLE=Automatic \
+            CODE_SIGN_STYLE=Manual \
+            CODE_SIGN_IDENTITY="Apple Distribution" \
+            PROVISIONING_PROFILE_SPECIFIER="$PROFILE_NAME" \
             CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
             | tee xcodebuild-aidant-archive.log
 
@@ -145,8 +162,11 @@ jobs:
           <dict>
             <key>method</key><string>app-store-connect</string>
             <key>teamID</key><string>$APPLE_TEAM_ID</string>
-            <key>signingStyle</key><string>automatic</string>
-            <key>destination</key><string>export</string>
+            <key>signingStyle</key><string>manual</string>
+            <key>provisioningProfiles</key>
+            <dict>
+              <key>$APP_IDENTIFIER</key><string>$PROFILE_NAME</string>
+            </dict>
           </dict>
           </plist>
           EOF
@@ -154,10 +174,6 @@ jobs:
             -archivePath build/MaVoixAidant.xcarchive \
             -exportOptionsPlist ExportOptions.plist \
             -exportPath build/ipa \
-            -allowProvisioningUpdates \
-            -authenticationKeyPath "$API_KEY_PATH" \
-            -authenticationKeyID "$API_KEY_ID" \
-            -authenticationKeyIssuerID "$API_ISSUER_ID" \
             | tee xcodebuild-aidant-export.log
           IPA_PATH=$(find build/ipa -name "*.ipa" -print -quit)
           xcrun altool --upload-app -f "$IPA_PATH" -t ios \
