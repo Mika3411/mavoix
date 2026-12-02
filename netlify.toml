@@ -1,4 +1,3 @@
 [build]
-  base = ""
-  publish = "."
-  command = "echo Site statique Ma Voix"
+  publish = "build"
+  command = "mkdir -p build && cp -r index.html style.css confidentialite.html mentions-legales.html media build/"
