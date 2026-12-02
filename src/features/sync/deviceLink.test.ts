@@ -75,6 +75,15 @@ describe("linkCrypto", () => {
 });
 
 describe("DeviceLink", () => {
+  it("never calls fetch as a method (browsers reject that as an illegal invocation)", async () => {
+    const server = fakeServer();
+    const strict = function (this: unknown, url: string, init: RequestInit) {
+      if (this !== undefined && this !== globalThis) throw new TypeError("Illegal invocation");
+      return server.request(url, init);
+    } as unknown as typeof fetch;
+    await expect(new DeviceLink(memoryStorage(), strict).create("P", "P")).resolves.toBeTruthy();
+  });
+
   it("links a second device with one code and keeps both in sync, without the server seeing clear data", async () => {
     const server = fakeServer();
     const phone = new DeviceLink(memoryStorage(), server.request);

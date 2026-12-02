@@ -54,7 +54,8 @@ export class DeviceLink {
   private saved: SavedLink | null = null;
   private queue: Promise<unknown> = Promise.resolve();
 
-  constructor(private storage: Storage, private request: typeof fetch = fetch) {
+  // fetch must not be called as a method of this class (browsers throw "Illegal invocation").
+  constructor(private storage: Storage, private request: typeof fetch = (input, init) => fetch(input, init)) {
     try {
       const parsed = JSON.parse(storage.getItem(STORAGE_KEY) || "null");
       if (parsed && /^[a-f0-9]{32}$/.test(parsed.id) && /^[a-f0-9]{64}$/.test(parsed.token) && typeof parsed.key === "string") {
@@ -86,7 +87,8 @@ export class DeviceLink {
     const body = withCredential && this.saved ? { action, id: this.saved.id, token: this.saved.token, ...extra } : { action, ...extra };
     let response: Response;
     try {
-      response = await this.request(DEVICE_LINK_ENDPOINT, {
+      const request = this.request;
+      response = await request(DEVICE_LINK_ENDPOINT, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(body),
