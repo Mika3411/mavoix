@@ -2,7 +2,7 @@ name: Ma Voix Aidant iPhone
 
 # - Every push touching ios-aidant/ compiles the app (no signing) to catch errors.
 # - "Run workflow" with upload=true (or a push to main touching
-#   .github/aidant-testflight-trigger/) signs it and sends it to TestFlight.
+#   .github/aidant-testflight-trigger/ with "[testflight]" in the commit message) signs it and sends it to TestFlight.
 #   Needs the App Store Connect app "Ma Voix Aidant" (fr.thorez.mavoix.aidant)
 #   to exist, and reuses the secrets of the Ma Voix TestFlight workflow.
 
@@ -62,7 +62,7 @@ jobs:
       (github.event_name == 'workflow_dispatch' && inputs.upload) ||
       (github.event_name == 'push' &&
        (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/aidant-ios') &&
-       contains(toJSON(github.event.commits), '.github/aidant-testflight-trigger'))
+       contains(github.event.head_commit.message, '[testflight]'))
     runs-on: macos-26
     steps:
       - uses: actions/checkout@v4
