@@ -1,3 +1,3 @@
 [build]
   publish = "build"
-  command = "mkdir -p build && cp -r index.html style.css confidentialite.html mentions-legales.html media build/"
+  command = "mkdir -p build && cp -r index.html style.css notice.html confidentialite.html mentions-legales.html media build/"
