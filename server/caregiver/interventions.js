@@ -31,6 +31,7 @@ function registerInterventionRoutes(app,store=createInterventionStore()) {
     if(!enforceRateLimit(req,res,`intervention-${action}`,60,60000,[access.roomKey]))return;
     const id=req.body?.id;
     if(action==='finish'&&(typeof id!=='string'||!/^[a-zA-Z0-9_-]{1,120}$/.test(id)))return res.status(400).json({error:'Identifiant d’intervention invalide.'});
+    if(action==='finish')require('../caregiver-apns').stopCaregiverAlertRepeats(access.roomKey,id);
     try {res.json(action==='pending'?{alerts:await store.pending(access.roomKey)}:{alert:await store.finish(access.roomKey,id)});}
     catch(error){res.status(503).json({error:error.message});}
   });
