@@ -3,6 +3,12 @@ const {
   removeCaregiverFcmToken,
   saveCaregiverFcmToken,
 } = require("../caregiver-push");
+const {
+  isApnsConfigured,
+  removeCaregiverApnsToken,
+  sanitizeApnsToken,
+  saveCaregiverApnsToken,
+} = require("../caregiver-apns");
 const { requireCaregiverAccess } = require("./access");
 const { enforceRateLimit } = require("./rateLimit");
 
@@ -56,6 +62,30 @@ function registerCaregiverPushRoutes(app) {
       return;
     }
 
+    if (platform === "ios") {
+      const iosToken = sanitizeApnsToken(req.body?.token);
+      if (!iosToken) {
+        res.status(400).json({
+          error: "Parametres invalides",
+          details: "Le token iPhone est invalide.",
+        });
+        return;
+      }
+      const iosTokenCount = await saveCaregiverApnsToken(
+        access.roomKey,
+        iosToken,
+        req.body?.environment,
+        req.body?.bundleId
+      );
+      res.json({
+        success: true,
+        platform,
+        pushEnabled: isApnsConfigured(),
+        tokenCount: iosTokenCount,
+      });
+      return;
+    }
+
     if (!requireAndroidPushPlatform(platform, res)) {
       return;
     }
@@ -104,6 +134,23 @@ function registerCaregiverPushRoutes(app) {
         [access.roomKey, platform]
       )
     ) {
+      return;
+    }
+
+    if (platform === "ios") {
+      const iosToken = sanitizeApnsToken(req.body?.token);
+      if (!iosToken) {
+        res.status(400).json({
+          error: "Parametres invalides",
+          details: "Le token iPhone est invalide.",
+        });
+        return;
+      }
+      res.json({
+        success: true,
+        platform,
+        tokenCount: await removeCaregiverApnsToken(access.roomKey, iosToken),
+      });
       return;
     }
 

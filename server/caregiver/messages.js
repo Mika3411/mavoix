@@ -7,6 +7,7 @@ const {
 } = require("../caregiver-store");
 const { requireCaregiverAccess, sanitizeText } = require("./access");
 const { enforceRateLimit } = require("./rateLimit");
+const { sendCaregiverMessageApnsPushes } = require("../caregiver-apns");
 const {
   CAREGIVER_MESSAGE_STREAM_CLIENT_LIMIT,
   broadcastCaregiverMessage,
@@ -183,6 +184,10 @@ function registerCaregiverMessageRoutes(app) {
     payload.deliveredAt = deliveredTo > 0 ? new Date().toISOString() : "";
 
     await saveCaregiverMessage(access.roomKey, payload);
+    if (senderRole === "user") {
+      // iPhone caregivers are not connected in background: notify them by push.
+      sendCaregiverMessageApnsPushes(access.roomKey, payload).catch(() => {});
+    }
 
     res.json({
       success: true,

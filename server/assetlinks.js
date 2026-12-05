@@ -35,13 +35,42 @@ function buildAssetLinks() {
   ];
 }
 
+// iPhone universal links: opening https://<server>/aidant-alerte?... opens
+// Ma Voix Aidant on iPhone when installed (same link as Android).
+function buildAppleAppSiteAssociation() {
+  const teamId = String(
+    process.env.APPLE_TEAM_ID || process.env.APNS_TEAM_ID || ""
+  ).trim();
+  const bundleId = String(
+    process.env.APNS_BUNDLE_ID || "fr.thorez.mavoix.aidant"
+  ).trim();
+  const appIDs = teamId ? [`${teamId}.${bundleId}`] : [];
+  return {
+    applinks: {
+      details: [
+        {
+          appIDs,
+          components: [{ "/": "/aidant-alerte*" }],
+        },
+      ],
+    },
+  };
+}
+
 function registerAssetLinksRoute(app) {
   app.get("/.well-known/assetlinks.json", (_req, res) => {
     res.type("application/json").send(buildAssetLinks());
   });
+  app.get(
+    ["/.well-known/apple-app-site-association", "/apple-app-site-association"],
+    (_req, res) => {
+      res.type("application/json").send(buildAppleAppSiteAssociation());
+    }
+  );
 }
 
 module.exports = {
+  buildAppleAppSiteAssociation,
   buildAssetLinks,
   getAidantSha256CertFingerprints,
   registerAssetLinksRoute,
