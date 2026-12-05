@@ -1,5 +1,6 @@
 import React from "react";
 import { API_BASE, getCaregiverNetworkErrorMessage } from "../../services/config";
+import { getActivationSettings } from "../accessibility/activationMode";
 import {
   type CaregiverMessage,
   type CaregiverMessageStore,
@@ -806,6 +807,8 @@ export default function CaregiverMessagesPage(props: CaregiverMessagesPageProps)
   }
 
   function startVirtualKeyboardPress(key: string) {
+    // Long-press variants and delete-repeat clash with dwell/hold activation.
+    if (getActivationSettings().mode !== "click") return;
     startVirtualKeyboardLongPress(key);
     startVirtualKeyboardDeleteRepeat(key);
   }

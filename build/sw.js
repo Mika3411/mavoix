@@ -1,4 +1,4 @@
-const CACHE_NAME = "ma-voix-v24";
+const CACHE_NAME = "ma-voix-v25-pairing";
 const PRECACHE_URLS = [
   "/",
   "/index.html",

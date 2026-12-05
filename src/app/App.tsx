@@ -26,9 +26,12 @@ import useDesktopUpdates from "../features/updates/useDesktopUpdates";
 import { AVAILABLE_ICONS, getCategoryBackground } from "../data";
 import { createStyles, getActiveTheme } from "../themes";
 import useProfiles from "../features/profiles/useProfiles";
+import { useDeviceLink } from "../features/sync/useDeviceLink";
 import { normalizePhoneForSms } from "../shared/phone";
+import { sendSmsWithMaVoixMobile } from "../shared/maVoixMobile";
 import useStoredState from "../shared/useStoredState";
 import usePageScroll from "./navigation/usePageScroll";
+import { installActivationController } from "../features/accessibility/activationMode";
 import { readAppPage } from "./navigation/navigationState";
 
 function getSafeCssColor(value: unknown, fallback: string) {
@@ -66,6 +69,7 @@ export default function App() {
 
   const {
     profiles,
+    setProfiles,
     currentProfileId,
     setCurrentProfileId,
     currentProfile,
@@ -155,6 +159,14 @@ export default function App() {
     currentProfileId,
     downloadDevice,
     updateCurrentProfile,
+    showToast,
+  });
+  const deviceLink = useDeviceLink({
+    profiles,
+    setProfiles,
+    currentProfile,
+    setCurrentProfileId,
+    privateDataLoaded: privacyStatus.privateDataLoaded,
     showToast,
   });
   const pedalAlertRef = useRef(sendCaregiverAlert);
@@ -300,7 +312,7 @@ export default function App() {
     return text.trim();
   }
 
-  function sendTextMessage() {
+  async function sendTextMessage() {
     const selectedContact = emergencyContacts.find(
       (contact) => contact.id === selectedSmsContactId
     );
@@ -317,10 +329,24 @@ export default function App() {
     }
 
     const phone = normalizePhoneForSms(selectedContact.phone);
+
+    // Sur ordinateur : envoi direct par le téléphone avec Ma Voix Mobile, s'il est ouvert.
+    const viaMobile = await sendSmsWithMaVoixMobile(phone, message);
+    if (viaMobile.ok) {
+      showToast(`SMS envoyé à ${selectedContact.name || phone}.`);
+      return;
+    }
+    if (viaMobile.reason === "erreur") {
+      showToast(`SMS non envoyé : ${viaMobile.error}`);
+      return;
+    }
+
     const encodedMessage = encodeURIComponent(message);
     const smsUrl = `sms:${phone}?body=${encodedMessage}`;
     window.location.href = smsUrl;
   }
+
+  useEffect(() => installActivationController(), []);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -799,6 +825,7 @@ export default function App() {
         ) : (
           <ProfileSettingsPage
             pedalPairing={pedalPairing}
+            deviceLink={deviceLink}
             styles={styles}
             talkTabs={talkTabs}
             page={page}

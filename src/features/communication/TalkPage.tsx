@@ -2,6 +2,7 @@ import type { CSSProperties } from "react";
 
 import React from "react";
 import { createPortal } from "react-dom";
+import { getActivationSettings } from "../accessibility/activationMode";
 import TalkTabs, { type TalkControls } from "./TalkTabs";
 import useStoredState from "../../shared/useStoredState";
 import { readBoolean } from "../../shared/browserStorage";
@@ -13,6 +14,7 @@ import type {
   StyleMap,
 } from "../../shared/types";
 import { deletePreviousGrapheme } from "../../utils/textEditing";
+import { sendSmsWithMaVoixMobile } from "../../shared/maVoixMobile";
 import { formatTextSmartWithSelection } from "../dictionary/textFormatting";
 import { AbbreviationSuggestions } from "../dictionary/AbbreviationSuggestionBar";
 import { insertAbbreviationSuggestion } from "../dictionary/abbreviationSuggestions";
@@ -774,6 +776,8 @@ export default function TalkPage({
   }
 
   function startVirtualKeyboardPress(key: string) {
+    // Long-press variants and delete-repeat clash with dwell/hold activation.
+    if (getActivationSettings().mode !== "click") return;
     startVirtualKeyboardLongPress(key);
     startVirtualKeyboardDeleteRepeat(key);
   }
@@ -927,7 +931,7 @@ export default function TalkPage({
     []
   );
 
-  function handleSendMessage() {
+  async function handleSendMessage() {
     const selectedContact =
       sendableContacts.find((contact) => contact.id === selectedSendContactId) ||
       sendableContacts[0];
@@ -953,6 +957,17 @@ export default function TalkPage({
       window.setTimeout(() => {
         window.open(webUrl, "_blank", "noopener,noreferrer");
       }, 1200);
+      return;
+    }
+
+    // Sur ordinateur : envoi direct par le téléphone avec Ma Voix Mobile, s'il est ouvert.
+    const viaMobile = await sendSmsWithMaVoixMobile(selectedContact.phone, message);
+    if (viaMobile.ok) {
+      window.alert(`SMS envoyé à ${selectedContact.name || selectedContact.phone}.`);
+      return;
+    }
+    if (viaMobile.reason === "erreur") {
+      window.alert(`SMS non envoyé : ${viaMobile.error}`);
       return;
     }
 
