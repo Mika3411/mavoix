@@ -1,4 +1,5 @@
 // Uploads the App Store screenshots of "Ma Voix Aidant" (version in preparation,
+// Run: push a commit containing "[asc-screenshots]" that touches this file or ios-aidant/.
 // French) with the App Store Connect API, replacing the ones already there.
 // Usage: node aidant-asc-screenshots.mjs <bundleId> <dir>
 // <dir> holds one folder per display type (e.g. APP_IPHONE_67, APP_IPHONE_61)
