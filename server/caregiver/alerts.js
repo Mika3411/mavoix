@@ -5,6 +5,10 @@ const {
   saveCaregiverAlert,
 } = require("../caregiver-store");
 const { sendCaregiverAlertFcmPushes } = require("../caregiver-push");
+const {
+  sendCaregiverAlertApnsPushes,
+  stopCaregiverAlertRepeats,
+} = require("../caregiver-apns");
 const { requireCaregiverAccess, sanitizeText } = require("./access");
 const { formatLastUnreadCaregiverMessage } = require("./messages");
 const { enforceRateLimit } = require("./rateLimit");
@@ -149,10 +153,14 @@ function registerCaregiverAlertRoutes(app) {
       access.roomKey,
       payload
     );
+    const apnsPushResult = await sendCaregiverAlertApnsPushes(
+      access.roomKey,
+      payload
+    );
     const deliveredTo = Math.max(
       alertDeliveredTo,
       messageDeliveredTo,
-      fcmPushResult.deliveredTo
+      fcmPushResult.deliveredTo + apnsPushResult.deliveredTo
     );
 
     res.json({
@@ -167,7 +175,25 @@ function registerCaregiverAlertRoutes(app) {
       fcmPushDeliveredTo: fcmPushResult.deliveredTo,
       fcmPushTokenCount: fcmPushResult.tokenCount,
       fcmPushConfigured: fcmPushResult.configured,
+      apnsPushDeliveredTo: apnsPushResult.deliveredTo,
+      apnsPushTokenCount: apnsPushResult.tokenCount,
+      apnsPushConfigured: apnsPushResult.configured,
     });
+  });
+
+  // A caregiver answered ("J'arrive"): stop the repeated iPhone pushes.
+  app.post("/api/caregiver-alert/ack", (req, res) => {
+    res.set("Cache-Control", "no-store");
+    const access = requireCaregiverAccess(req, res, "Le lien aidant est invalide.");
+    if (!access) return;
+    if (!enforceRateLimit(req, res, "caregiver-alert-ack", 60, 60 * 1000, [access.roomKey])) return;
+    const id = req.body?.id;
+    if (id !== undefined && (typeof id !== "string" || !/^[a-zA-Z0-9_-]{1,120}$/.test(id))) {
+      res.status(400).json({ error: "Identifiant d'alerte invalide." });
+      return;
+    }
+    const stopped = stopCaregiverAlertRepeats(access.roomKey, id || "");
+    res.json({ success: true, stopped });
   });
 }
 

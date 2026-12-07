@@ -1,0 +1,32 @@
+# Xcode project for the iPhone app "Ma Voix Aidant".
+# Generate with: xcodegen generate   (the CI does it, see .github/workflows/aidant-ios.yml)
+name: MaVoixAidant
+options:
+  bundleIdPrefix: fr.thorez.mavoix
+  deploymentTarget:
+    iOS: "16.0"
+  developmentLanguage: fr
+settings:
+  base:
+    SWIFT_VERSION: "5.0"
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+    TARGETED_DEVICE_FAMILY: "1"
+    # Set to YES (and use AidantCritical.entitlements) once Apple granted Critical Alerts.
+    MAVOIX_CRITICAL_ALERTS: "NO"
+targets:
+  MaVoixAidant:
+    type: application
+    platform: iOS
+    sources:
+      - path: Sources
+      - path: Resources
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: fr.thorez.mavoix.aidant
+        PRODUCT_NAME: MaVoixAidant
+        INFOPLIST_FILE: Config/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Config/Aidant.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        GENERATE_INFOPLIST_FILE: NO
+        ENABLE_PREVIEWS: NO
