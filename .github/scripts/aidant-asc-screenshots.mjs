@@ -101,3 +101,12 @@ for (const type of readdirSync(dir).sort()) {
     console.log(`Uploaded ${type}/${name}`);
   }
 }
+
+// Report what App Store Connect now holds, with the processing state of each file.
+await new Promise((resolve) => setTimeout(resolve, 45000));
+const finalSets = await api("GET", `/v1/appStoreVersionLocalizations/${loc.id}/appScreenshotSets?limit=50`);
+for (const set of finalSets.data) {
+  const shots = await api("GET", `/v1/appScreenshotSets/${set.id}/appScreenshots?limit=50`);
+  const states = shots.data.map((s) => `${s.attributes.fileName}:${s.attributes.assetDeliveryState?.state}${(s.attributes.assetDeliveryState?.errors || []).map((e) => " " + e.code + " " + e.description).join("")}`);
+  console.log(`${set.attributes.screenshotDisplayType}: ${shots.data.length} -> ${states.join(", ")}`);
+}
