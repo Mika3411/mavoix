@@ -225,7 +225,7 @@ jobs:
           shoot() {
             local model="$1" type="$2"
             local udid
-            udid=$(xcrun simctl list devices available | grep -F "    $model (" | head -1 | grep -oE '[0-9A-F-]{36}')
+            udid=$(xcrun simctl list devices available | grep -F "    $model" | tail -1 | grep -oE '[0-9A-F-]{36}')
             if [ -z "$udid" ]; then echo "No simulator $model"; return 0; fi
             mkdir -p "shots/$type"
             xcrun simctl boot "$udid" || true
@@ -243,8 +243,12 @@ jobs:
             sips -g pixelWidth -g pixelHeight shots/$type/*.png | grep pixel | sort | uniq -c
             xcrun simctl shutdown "$udid" || true
           }
-          shoot "iPhone 17 Pro Max" APP_IPHONE_67
-          shoot "iPhone 17 Pro" APP_IPHONE_61
+          ONLY="${{ contains(github.event.head_commit.message, '[ipad]') && 'ipad' || 'all' }}"
+          if [ "$ONLY" != "ipad" ]; then
+            shoot "iPhone 17 Pro Max (" APP_IPHONE_67
+            shoot "iPhone 17 Pro (" APP_IPHONE_61
+          fi
+          shoot "iPad Pro 13-inch" APP_IPAD_PRO_3GEN_129
 
       - uses: actions/upload-artifact@v4
         with:
