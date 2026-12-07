@@ -22,6 +22,7 @@ final class AppModel: ObservableObject {
     @Published var alarmSoundId: String = LinkStore.alarmSoundId
     @Published var caregiverName: String = LinkStore.caregiverName
     @Published var testingSound = false
+    @Published var selectedTab = 0
 
     private var streams: [String: EventStream] = [:]
     private var handledAlertIds: [String] = []
@@ -85,6 +86,7 @@ final class AppModel: ObservableObject {
     // MARK: - Notifications and push
 
     func refreshNotificationSettings() {
+        if ScreenshotDemo.isActive { return }
         UNUserNotificationCenter.current().getNotificationSettings { settings in
             Task { @MainActor in
                 self.notificationStatus = settings.authorizationStatus
@@ -132,6 +134,7 @@ final class AppModel: ObservableObject {
     // MARK: - Live connection while the app is open
 
     func startStreams() {
+        if ScreenshotDemo.isActive { return }
         for link in links where streams[link.id] == nil {
             guard var components = URLComponents(string: link.apiBase + "/api/caregiver-messages/stream") else { continue }
             var items = [URLQueryItem(name: "role", value: "caregiver"), URLQueryItem(name: "channel", value: link.channel)]
@@ -216,6 +219,7 @@ final class AppModel: ObservableObject {
     }
 
     func markRead(linkId: String) {
+        if ScreenshotDemo.isActive { return }
         guard let link = links.first(where: { $0.id == linkId }), var list = messages[linkId] else { return }
         let ids = list.filter { $0.isIncoming && $0.readByCaregiverAt.isEmpty }.map(\.id)
         guard !ids.isEmpty else { return }
@@ -354,6 +358,7 @@ final class AppModel: ObservableObject {
     }
 
     func loadHistory() async {
+        if ScreenshotDemo.isActive { return }
         var all: [AlertItem] = []
         for link in links {
             if let items = try? await AidantAPI.history(for: link) { all += items }

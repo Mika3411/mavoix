@@ -13,6 +13,7 @@ struct AidantApp: App {
             RootView()
                 .environmentObject(model)
                 .preferredColorScheme(.dark)
+                .onAppear { ScreenshotDemo.apply(to: model) }
                 .onOpenURL { url in
                     model.addLink(from: url.absoluteString)
                 }
@@ -23,6 +24,7 @@ struct AidantApp: App {
         .onChange(of: scenePhase) { phase in
             switch phase {
             case .active:
+                if ScreenshotDemo.isActive { break }
                 model.refreshNotificationSettings()
                 model.startStreams()
                 UIApplication.shared.registerForRemoteNotifications()

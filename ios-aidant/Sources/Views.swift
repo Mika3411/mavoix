@@ -137,16 +137,20 @@ struct MainTabs: View {
     @EnvironmentObject var model: AppModel
 
     var body: some View {
-        TabView {
+        TabView(selection: $model.selectedTab) {
             HomeView()
                 .tabItem { Label("Accueil", systemImage: "bell.fill") }
+                .tag(0)
             MessagesView()
                 .tabItem { Label("Messages", systemImage: "bubble.left.and.bubble.right.fill") }
                 .badge(model.unreadCount())
+                .tag(1)
             PatientsView()
                 .tabItem { Label("Patients", systemImage: "person.2.fill") }
+                .tag(2)
             SettingsView()
                 .tabItem { Label("Réglages", systemImage: "gearshape.fill") }
+                .tag(3)
         }
     }
 }
@@ -466,7 +470,10 @@ struct SettingsView: View {
             .scrollContentBackground(.hidden)
             .background(Theme.background)
             .navigationTitle("Réglages")
-            .onAppear(perform: model.refreshNotificationSettings)
+            .onAppear {
+                model.refreshNotificationSettings()
+                if name.isEmpty { name = model.caregiverName }
+            }
         }
     }
 

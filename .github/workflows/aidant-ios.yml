@@ -12,6 +12,7 @@ on:
       - "ios-aidant/**"
       - ".github/workflows/aidant-ios.yml"
       - ".github/aidant-testflight-trigger/**"
+      - ".github/scripts/aidant-asc-screenshots.mjs"
   workflow_dispatch:
     inputs:
       upload:
@@ -189,3 +190,74 @@ jobs:
             xcodebuild-aidant-export.log
             build/ipa/*.ipa
           if-no-files-found: ignore
+
+  # App Store screenshots from the simulator, with example data
+  # ("-ScreenshotDemo <screen>"). Runs when the commit message contains
+  # "[screenshots]"; with "[asc-screenshots]" it also sends them to App Store Connect.
+  screenshots:
+    if: >-
+      github.event_name == 'push' &&
+      (contains(github.event.head_commit.message, '[screenshots]') ||
+       contains(github.event.head_commit.message, '[asc-screenshots]'))
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build for the simulator
+        run: |
+          brew install xcodegen
+          cd ios-aidant && xcodegen generate && cd ..
+          set -o pipefail
+          xcodebuild build \
+            -project ios-aidant/MaVoixAidant.xcodeproj \
+            -scheme MaVoixAidant \
+            -configuration Debug \
+            -sdk iphonesimulator \
+            -destination "generic/platform=iOS Simulator" \
+            -derivedDataPath build/dd \
+            CODE_SIGNING_ALLOWED=NO | tail -5
+
+      - name: Take screenshots
+        run: |
+          APP=$(find build/dd/Build/Products -name "*.app" -maxdepth 2 | head -1)
+          echo "App: $APP"
+          xcrun simctl list devices available | grep -i iphone || true
+          shoot() {
+            local model="$1" type="$2"
+            local udid
+            udid=$(xcrun simctl list devices available | grep -F "    $model (" | head -1 | grep -oE '[0-9A-F-]{36}')
+            if [ -z "$udid" ]; then echo "No simulator $model"; return 0; fi
+            mkdir -p "shots/$type"
+            xcrun simctl boot "$udid" || true
+            xcrun simctl bootstatus "$udid" -b
+            xcrun simctl status_bar "$udid" override --time "9:41" --batteryState charged --batteryLevel 100 --cellularMode active --cellularBars 4 --wifiBars 3 || true
+            xcrun simctl install "$udid" "$APP"
+            local n=1
+            for screen in alarm home messages patients settings; do
+              xcrun simctl terminate "$udid" "$APP_IDENTIFIER" 2>/dev/null || true
+              xcrun simctl launch "$udid" "$APP_IDENTIFIER" -ScreenshotDemo "$screen" -AppleLanguages "(fr)" -AppleLocale fr_FR
+              sleep 9
+              xcrun simctl io "$udid" screenshot --type=png "shots/$type/0${n}-$screen.png"
+              n=$((n+1))
+            done
+            sips -g pixelWidth -g pixelHeight shots/$type/*.png | grep pixel | sort | uniq -c
+            xcrun simctl shutdown "$udid" || true
+          }
+          shoot "iPhone 17 Pro Max" APP_IPHONE_67
+          shoot "iPhone 17 Pro" APP_IPHONE_61
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aidant-screenshots
+          path: shots
+
+      - name: Send to App Store Connect
+        if: contains(github.event.head_commit.message, '[asc-screenshots]')
+        env:
+          API_KEY_ID: ${{ secrets.APP_STORE_CONNECT_API_KEY_ID }}
+          API_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_API_ISSUER_ID }}
+          API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
+        run: |
+          export API_KEY_PATH="$RUNNER_TEMP/asc.p8"
+          echo -n "$API_KEY_BASE64" | base64 --decode -o "$API_KEY_PATH"
+          node .github/scripts/aidant-asc-screenshots.mjs "$APP_IDENTIFIER" shots
