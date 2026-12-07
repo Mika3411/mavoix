@@ -53,6 +53,8 @@ export class DeviceLinkError extends Error {
 export class DeviceLink {
   private saved: SavedLink | null = null;
   private queue: Promise<unknown> = Promise.resolve();
+  /** How long the last created code works, as the server said (expiresIn); 30 minutes if it did not say. */
+  codeLifetimeMs = 30 * 60 * 1000;
 
   // The browser's fetch throws "Illegal invocation" when called as a method of another
   // object (this.request(...)), so the default calls the global fetch directly.
@@ -143,7 +145,9 @@ export class DeviceLink {
       const { lookup, wrapKey } = await deriveFromCode(code);
       const { id, token, key, profileId, profileName } = this.saved;
       const box = await seal(wrapKey, JSON.stringify({ v: 1, id, token, key, profileId, profileName }));
-      await this.call("invite", { lookup, box });
+      const invited = await this.call("invite", { lookup, box });
+      const seconds = Number((invited as { expiresIn?: unknown } | undefined)?.expiresIn);
+      this.codeLifetimeMs = seconds > 0 ? seconds * 1000 : 30 * 60 * 1000;
       return formatLinkCode(code);
     });
   }

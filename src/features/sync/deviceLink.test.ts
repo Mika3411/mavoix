@@ -91,7 +91,7 @@ describe("DeviceLink", () => {
 
     const joined = await pc.join(code.toLowerCase());
     expect(joined.profileId).toBe("P");
-    // The same code also links a third product during its 10 minutes.
+    // The same code also links a third product during its 30 minutes.
     expect((await new DeviceLink(memoryStorage(), server.request).join(code)).profileId).toBe("P");
     await expect(new DeviceLink(memoryStorage(), server.request).join("ZZZZZ-ZZZZZ")).rejects.toThrow("expiré");
 

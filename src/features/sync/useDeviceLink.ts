@@ -98,6 +98,7 @@ export function useDeviceLink({ profiles, setProfiles, currentProfile, setCurren
   }, []);
   const [credential, setCredential] = useState(() => link?.credential || null);
   const [code, setCode] = useState("");
+  const [codeLifetimeMs, setCodeLifetimeMs] = useState(30 * 60 * 1000);
   const [status, setStatus] = useState("");
   const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
@@ -170,10 +171,10 @@ export function useDeviceLink({ profiles, setProfiles, currentProfile, setCurren
     if (!code) return;
     const timer = window.setTimeout(() => {
       setCode("");
-      setNotice("Le code a expiré (il dure 10 minutes). Appuie sur « Créer un code » pour en avoir un nouveau.");
-    }, 600000);
+      setNotice(`Le code a expiré (il dure ${Math.round(codeLifetimeMs / 60000)} minutes). Appuie sur « Créer un code » pour en avoir un nouveau.`);
+    }, codeLifetimeMs);
     return () => window.clearTimeout(timer);
-  }, [code]);
+  }, [code, codeLifetimeMs]);
 
   const createCode = useCallback(async () => {
     if (!link || busy) return;
@@ -199,8 +200,9 @@ export function useDeviceLink({ profiles, setProfiles, currentProfile, setCurren
       ] as SyncItem<any>[];
       await link.sync(newItems);
       const newCode = await link.createCode();
+      setCodeLifetimeMs(link.codeLifetimeMs);
       setCode(newCode);
-      const until = new Date(Date.now() + 600000).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+      const until = new Date(Date.now() + link.codeLifetimeMs).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
       setNotice(`Entre ce code sur l'autre appareil, dans Ma Voix Clavier, dans le programmateur de pédales ou dans Claude. Il marche jusqu'à ${until}, sur autant d'appareils que tu veux.`);
     } catch (error) {
       setNotice(error instanceof Error ? error.message : "Code impossible à créer.");
