@@ -36,6 +36,7 @@ export function DeviceLinkCard({ link, styles }: { link: DeviceLinkState; styles
           />
         </div>
       )}
+      {link.notice && <p style={{ fontWeight: 700 }} role="alert">{link.notice}</p>}
       {showJoin && (
         <form
           style={{ marginTop: 12, display: "flex", flexWrap: "wrap", gap: 8, alignItems: "flex-end" }}

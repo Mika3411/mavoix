@@ -15,6 +15,8 @@ export type DeviceLinkState = {
   profileName: string;
   code: string;
   status: string;
+  /** Message about the code (how to use it, expiry, error): never replaced by the sync status. */
+  notice: string;
   busy: boolean;
   ready: boolean;
   createCode: () => Promise<void>;
@@ -97,6 +99,7 @@ export function useDeviceLink({ profiles, setProfiles, currentProfile, setCurren
   const [credential, setCredential] = useState(() => link?.credential || null);
   const [code, setCode] = useState("");
   const [status, setStatus] = useState("");
+  const [notice, setNotice] = useState("");
   const [busy, setBusy] = useState(false);
 
   const profilesRef = useRef(profiles);
@@ -167,7 +170,7 @@ export function useDeviceLink({ profiles, setProfiles, currentProfile, setCurren
     if (!code) return;
     const timer = window.setTimeout(() => {
       setCode("");
-      setStatus("Le code a expiré. Tu peux en créer un nouveau.");
+      setNotice("Le code a expiré (il dure 10 minutes). Appuie sur « Créer un code » pour en avoir un nouveau.");
     }, 600000);
     return () => window.clearTimeout(timer);
   }, [code]);
@@ -175,12 +178,12 @@ export function useDeviceLink({ profiles, setProfiles, currentProfile, setCurren
   const createCode = useCallback(async () => {
     if (!link || busy) return;
     if (!privateDataLoaded) {
-      setStatus("Déverrouille d'abord les données protégées de ce profil.");
+      setNotice("Déverrouille d'abord les données protégées de ce profil.");
       return;
     }
     setBusy(true);
     setCode("");
-    setStatus("Création du code…");
+    setNotice("Création du code…");
     try {
       const profile = link.credential ? profilesRef.current.find((p) => p.id === link.credential!.profileId) || currentProfile : currentProfile;
       const created = await link.create(profile.id, profile.firstName || profile.name || "Mon profil");
@@ -197,9 +200,10 @@ export function useDeviceLink({ profiles, setProfiles, currentProfile, setCurren
       await link.sync(newItems);
       const newCode = await link.createCode();
       setCode(newCode);
-      setStatus("Entre ce code sur l'autre appareil, dans Ma Voix Clavier ou dans le programmateur de pédales. Il marche pendant 10 minutes, sur autant d'appareils que tu veux.");
+      const until = new Date(Date.now() + 600000).toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit" });
+      setNotice(`Entre ce code sur l'autre appareil, dans Ma Voix Clavier, dans le programmateur de pédales ou dans Claude. Il marche jusqu'à ${until}, sur autant d'appareils que tu veux.`);
     } catch (error) {
-      setStatus(error instanceof Error ? error.message : "Code impossible à créer.");
+      setNotice(error instanceof Error ? error.message : "Code impossible à créer.");
     } finally {
       setBusy(false);
     }
@@ -216,6 +220,7 @@ export function useDeviceLink({ profiles, setProfiles, currentProfile, setCurren
         const joined = await link.join(typed);
         setCredential(joined);
         setCode("");
+        setNotice("");
         setStatus("Relié ! Récupération du profil…");
         return true;
       } catch (error) {
@@ -233,6 +238,7 @@ export function useDeviceLink({ profiles, setProfiles, currentProfile, setCurren
     await link.leave();
     setCredential(null);
     setCode("");
+    setNotice("");
     setStatus("Cet appareil n'est plus relié. Ses données restent sur l'appareil.");
   }, [link]);
 
@@ -243,6 +249,7 @@ export function useDeviceLink({ profiles, setProfiles, currentProfile, setCurren
       await link.forgetEverywhere();
       setCredential(null);
       setCode("");
+      setNotice("");
       setStatus("Tous les appareils sont déliés et la copie chiffrée est effacée du serveur.");
     } catch (error) {
       setStatus(error instanceof Error ? error.message : "Impossible pour le moment.");
@@ -309,6 +316,7 @@ export function useDeviceLink({ profiles, setProfiles, currentProfile, setCurren
     profileName: credential?.profileName || "",
     code,
     status,
+    notice,
     busy,
     ready: Boolean(link),
     createCode,
