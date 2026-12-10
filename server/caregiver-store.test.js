@@ -82,86 +82,63 @@ describe("caregiver persistent store", () => {
     });
   });
 
-  it("reads persisted messages and merges them with memory records", async () => {
+  it("never sends person-caregiver messages to the database", async () => {
+    const calls = [];
     const store = createCaregiverStore({
       messageRetentionMs: 0,
       request: async (method, pathName) => {
-        if (method === "GET" && pathName.startsWith("caregiver_messages?")) {
-          return {
-            ok: true,
-            data: [
-              {
-                id: "stored-2",
-                channel: "public-channel",
-                sender_role: "caregiver",
-                sender_name: "Aidant",
-                message: "Stocké 2",
-                message_type: "text",
-                created_at: "2026-01-01T11:00:00.000Z",
-              },
-              {
-                id: "stored-1",
-                channel: "public-channel",
-                sender_role: "user",
-                sender_name: "Alice",
-                message: "Stocké 1",
-                message_type: "text",
-                created_at: "2026-01-01T09:00:00.000Z",
-              },
-            ],
-          };
-        }
-
-        return { ok: true, data: null };
+        calls.push({ method, pathName });
+        return { ok: true, data: [] };
       },
     });
 
     await store.saveCaregiverMessage(
       "room-a",
-      createMessage("memory-1", "2026-01-01T10:00:00.000Z")
+      createMessage("message-1", "2026-01-01T10:00:00.000Z")
+    );
+    await store.getCaregiverMessages("room-a");
+    await store.markCaregiverMessagesDelivered("room-a", "caregiver", ["message-1"]);
+    await store.markCaregiverMessagesRead("room-a", "caregiver", ["message-1"]);
+
+    expect(calls).toEqual([]);
+  });
+
+  it("forgets messages older than the retention period", async () => {
+    const store = createCaregiverStore({
+      messageRetentionMs: 24 * 60 * 60 * 1000,
+    });
+    const now = Date.now();
+
+    await store.saveCaregiverMessage(
+      "room-a",
+      createMessage("old", new Date(now - 25 * 60 * 60 * 1000).toISOString())
+    );
+    await store.saveCaregiverMessage(
+      "room-a",
+      createMessage("recent", new Date(now - 60 * 1000).toISOString())
     );
 
     const messages = await store.getCaregiverMessages("room-a");
 
-    expect(messages.map((message) => message.id)).toEqual([
-      "stored-1",
-      "memory-1",
-      "stored-2",
-    ]);
+    expect(messages.map((message) => message.id)).toEqual(["recent"]);
   });
 
-  it("limits message history after merging stored and memory records", async () => {
+  it("keeps only the most recent messages", async () => {
     const store = createCaregiverStore({
       messageHistoryLimit: 2,
       messageRetentionMs: 0,
-      request: async () => ({
-        ok: true,
-        data: [
-          {
-            id: "stored",
-            channel: "public-channel",
-            sender_role: "user",
-            sender_name: "Alice",
-            message: "Stocké",
-            message_type: "text",
-            created_at: "2026-01-01T09:00:00.000Z",
-          },
-        ],
-      }),
     });
 
-    await store.saveCaregiverMessage(
-      "room-a",
-      createMessage("memory-1", "2026-01-01T10:00:00.000Z")
-    );
-    await store.saveCaregiverMessage(
-      "room-a",
-      createMessage("memory-2", "2026-01-01T11:00:00.000Z")
-    );
+    for (const id of ["memory-1", "memory-2", "memory-3"]) {
+      await store.saveCaregiverMessage(
+        "room-a",
+        createMessage(id, `2026-01-01T1${id.slice(-1)}:00:00.000Z`)
+      );
+    }
 
     const messages = await store.getCaregiverMessages("room-a");
 
-    expect(messages.map((message) => message.id)).toEqual(["memory-1", "memory-2"]);
+    expect(messages.map((message) => message.id)).toEqual(["memory-2", "memory-3"]);
   });
 
   it("marks in-memory messages as delivered and read", async () => {

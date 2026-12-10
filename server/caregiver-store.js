@@ -39,36 +39,8 @@ function normalizeStoredAlertRow(row) {
   };
 }
 
-function normalizeStoredMessageRow(row) {
-  const messageType = row?.message_type === "audio" ? "audio" : "text";
-  const senderRole = row?.sender_role === "caregiver" ? "caregiver" : "user";
-  const deliveredTo = Math.max(0, Number(row?.delivered_to || 0) || 0);
-
-  return {
-    id: String(row?.id || ""),
-    channel: String(row?.channel || ""),
-    createdAt: String(row?.created_at || ""),
-    senderRole,
-    senderName: String(row?.sender_name || ""),
-    message: String(row?.message || ""),
-    messageType,
-    deliveredTo,
-    deliveredAt: String(row?.delivered_at || ""),
-    readByUserAt: String(row?.read_by_user_at || ""),
-    readByCaregiverAt: String(row?.read_by_caregiver_at || ""),
-  };
-}
-
 function readFieldForRole(role) {
   return role === "caregiver" ? "readByCaregiverAt" : "readByUserAt";
-}
-
-function readColumnForRole(role) {
-  return role === "caregiver" ? "read_by_caregiver_at" : "read_by_user_at";
-}
-
-function senderRoleForRecipient(role) {
-  return role === "caregiver" ? "user" : "caregiver";
 }
 
 function normalizeMessageIds(messageIds) {
@@ -268,136 +240,6 @@ function createCaregiverStore({
     return true;
   }
 
-  async function fetchStoredMessages(roomKey) {
-    const baseFilters = [
-      `room_key=eq.${encodeURIComponent(roomKey)}`,
-      "order=created_at.desc",
-      `limit=${messageHistoryLimit}`,
-    ];
-
-    if (messageRetentionMs > 0) {
-      const cutoffIso = new Date(Date.now() - messageRetentionMs).toISOString();
-      baseFilters.splice(1, 0, `created_at=gte.${encodeURIComponent(cutoffIso)}`);
-    }
-
-    const filters = [
-      ...baseFilters.slice(0, 1),
-      "select=id,channel,sender_role,sender_name,message,message_type,delivered_to,delivered_at,read_by_user_at,read_by_caregiver_at,created_at",
-      ...baseFilters.slice(1),
-    ];
-    let response = await request("GET", `caregiver_messages?${filters.join("&")}`);
-
-    if (!response.notConfigured && !response.ok) {
-      const legacyFilters = [
-        ...baseFilters.slice(0, 1),
-        "select=id,channel,sender_role,sender_name,message,message_type,created_at",
-        ...baseFilters.slice(1),
-      ];
-      const legacyResponse = await request(
-        "GET",
-        `caregiver_messages?${legacyFilters.join("&")}`
-      );
-      if (legacyResponse.ok || legacyResponse.notConfigured) {
-        response = legacyResponse;
-      }
-    }
-
-    if (response.notConfigured) return null;
-    if (!response.ok) {
-      logSupabaseStoreWarning("messages select", response);
-      return null;
-    }
-
-    return Array.isArray(response.data)
-      ? response.data
-          .map(normalizeStoredMessageRow)
-          .filter((message) => message.id)
-          .reverse()
-      : [];
-  }
-
-  async function saveStoredMessage(roomKey, payload) {
-    const row = {
-      id: payload.id,
-      room_key: roomKey,
-      channel: payload.channel,
-      sender_role: payload.senderRole,
-      sender_name: payload.senderName || null,
-      message: payload.message || "",
-      message_type: payload.messageType || "text",
-      delivered_to: Math.max(0, Number(payload.deliveredTo || 0) || 0),
-      delivered_at: payload.deliveredAt || null,
-      read_by_user_at: payload.readByUserAt || null,
-      read_by_caregiver_at: payload.readByCaregiverAt || null,
-      created_at: payload.createdAt || new Date().toISOString(),
-    };
-    let response = await request(
-      "POST",
-      "caregiver_messages?on_conflict=id",
-      [row],
-      { Prefer: "resolution=merge-duplicates,return=minimal" }
-    );
-
-    if (!response.notConfigured && !response.ok) {
-      const {
-        delivered_to,
-        delivered_at,
-        read_by_user_at,
-        read_by_caregiver_at,
-        ...legacyRow
-      } = row;
-      const legacyResponse = await request(
-        "POST",
-        "caregiver_messages?on_conflict=id",
-        [legacyRow],
-        { Prefer: "resolution=merge-duplicates,return=minimal" }
-      );
-      if (legacyResponse.ok || legacyResponse.notConfigured) {
-        response = legacyResponse;
-      }
-    }
-
-    if (response.notConfigured) return false;
-    if (!response.ok) {
-      logSupabaseStoreWarning("message upsert", response);
-      return false;
-    }
-
-    return true;
-  }
-
-  async function patchStoredMessageReceipts(roomKey, recipientRole, messageIds, patch) {
-    const ids = normalizeMessageIds(messageIds);
-    if (ids.length === 0) return null;
-
-    const senderRole = senderRoleForRecipient(recipientRole);
-    const idFilter = ids.map((id) => encodeURIComponent(id)).join(",");
-    const filters = [
-      `room_key=eq.${encodeURIComponent(roomKey)}`,
-      `sender_role=eq.${encodeURIComponent(senderRole)}`,
-      `id=in.(${idFilter})`,
-    ];
-
-    const response = await request(
-      "PATCH",
-      `caregiver_messages?${filters.join("&")}`,
-      patch,
-      { Prefer: "return=representation" }
-    );
-
-    if (response.notConfigured) return null;
-    if (!response.ok) {
-      logSupabaseStoreWarning("message receipt update", response);
-      return null;
-    }
-
-    return Array.isArray(response.data)
-      ? response.data
-          .map(normalizeStoredMessageRow)
-          .filter((message) => message.id)
-      : [];
-  }
-
   async function getCaregiverAlertHistory(roomKey, afterTimestamp, limit = 10) {
     if (!Number.isFinite(afterTimestamp)) return [];
 
@@ -443,23 +285,15 @@ function createCaregiverStore({
     await saveStoredAlert(roomKey, channel, payload);
   }
 
+  // Messages between the person and the caregiver stay in server memory only
+  // (24 h at most, 80 per room). They are never written to Supabase: this is
+  // what the privacy page promises.
   async function getCaregiverMessages(roomKey) {
-    const storedMessages = await fetchStoredMessages(roomKey);
-    const memoryMessages = getMessageHistoryInMemory(roomKey);
-    const messages = storedMessages
-      ? mergeById([...storedMessages, ...memoryMessages])
-      : [...memoryMessages];
-
-    if (messages.length > messageHistoryLimit) {
-      return messages.slice(-messageHistoryLimit);
-    }
-
-    return messages;
+    return [...getMessageHistoryInMemory(roomKey)];
   }
 
   async function saveCaregiverMessage(roomKey, payload) {
     saveMessageInMemory(roomKey, payload);
-    await saveStoredMessage(roomKey, payload);
   }
 
   async function markCaregiverMessagesDelivered(roomKey, recipientRole, messageIds) {
@@ -470,19 +304,6 @@ function createCaregiverStore({
     }
 
     markMessagesDeliveredInMemory(roomKey, recipientRole, ids, deliveredAt);
-    const storedMessages = await patchStoredMessageReceipts(
-      roomKey,
-      recipientRole,
-      ids,
-      { delivered_at: deliveredAt }
-    );
-
-    if (storedMessages) {
-      for (const message of storedMessages) {
-        saveMessageInMemory(roomKey, message);
-      }
-    }
-
     return { messageIds: ids, deliveredAt };
   }
 
@@ -494,22 +315,6 @@ function createCaregiverStore({
     }
 
     markMessagesReadInMemory(roomKey, readerRole, ids, readAt);
-    const storedMessages = await patchStoredMessageReceipts(
-      roomKey,
-      readerRole,
-      ids,
-      {
-        delivered_at: readAt,
-        [readColumnForRole(readerRole)]: readAt,
-      }
-    );
-
-    if (storedMessages) {
-      for (const message of storedMessages) {
-        saveMessageInMemory(roomKey, message);
-      }
-    }
-
     return { messageIds: ids, readAt };
   }
 
@@ -528,5 +333,4 @@ module.exports = {
   ...createCaregiverStore(),
   createCaregiverStore,
   normalizeStoredAlertRow,
-  normalizeStoredMessageRow,
 };
