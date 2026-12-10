@@ -26,6 +26,17 @@ function sanitizeSealedOrText(value, maxPlainLength, maxSealedLength) {
   return sanitizeText(trimmed, maxPlainLength);
 }
 
+// Step "écrire chiffré" switch: the apps encrypt what they send only once the
+// server says so, after every caregiver has an app that can read it. Set
+// CAREGIVER_SEALED_WRITES=1 on the server to turn it on, without republishing.
+function getCaregiverCryptoSettings() {
+  const value = String(process.env.CAREGIVER_SEALED_WRITES || "").trim().toLowerCase();
+  return {
+    accessProof: true,
+    sealedWrites: value === "1" || value === "true",
+  };
+}
+
 function sanitizeAlertChannel(value) {
   if (typeof value !== "string") return "";
   const cleanValue = value.trim();
@@ -133,6 +144,7 @@ function requireCaregiverAccess(req, res, details) {
 module.exports = {
   SEALED_PREFIX,
   buildCaregiverRoomKey,
+  getCaregiverCryptoSettings,
   isSealedText,
   sanitizeCaregiverAccessProof,
   sanitizeSealedOrText,

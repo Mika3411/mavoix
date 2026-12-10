@@ -1,7 +1,13 @@
 import React from "react";
 import { API_BASE, getCaregiverNetworkErrorMessage } from "../../services/config";
 import { getActivationSettings } from "../accessibility/activationMode";
-import { openCaregiverMessages } from "./caregiverCrypto";
+import {
+  appendCaregiverAccessProof,
+  caregiverAccessFields,
+  openCaregiverMessages,
+  rememberCaregiverSealedWrites,
+  sealForCaregiver,
+} from "./caregiverCrypto";
 import {
   type CaregiverMessage,
   type CaregiverMessageStore,
@@ -213,9 +219,7 @@ async function showIncomingMessageNotification(
 function buildMessageStreamUrl(channel: string, accessKey?: string) {
   const url = new URL("/api/caregiver-messages/stream", API_BASE);
   url.searchParams.set("channel", channel);
-  if (accessKey) {
-    url.searchParams.set("key", accessKey);
-  }
+  appendCaregiverAccessProof(url, channel, accessKey);
   url.searchParams.set("role", "user");
   return url.href;
 }
@@ -990,19 +994,25 @@ export default function CaregiverMessagesPage(props: CaregiverMessagesPageProps)
     try {
       setIsSending(true);
 
+      const { channel, accessKey } = selectedCaregiver;
       const response = await fetch(`${API_BASE}/api/caregiver-messages`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          channel: selectedCaregiver.channel,
-          accessKey: selectedCaregiver.accessKey || "",
+          channel,
+          ...caregiverAccessFields(channel, accessKey),
           senderRole: "user",
-          senderName: currentProfile?.firstName || currentProfile?.name || "Utilisateur",
-          message,
+          senderName: await sealForCaregiver(
+            channel,
+            accessKey,
+            currentProfile?.firstName || currentProfile?.name || "Utilisateur"
+          ),
+          message: await sealForCaregiver(channel, accessKey, message),
           messageType,
         }),
       });
       const data = await response.json().catch(() => ({}));
+      rememberCaregiverSealedWrites(data);
 
       if (!response.ok) {
         throw new Error(

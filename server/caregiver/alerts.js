@@ -9,7 +9,12 @@ const {
   sendCaregiverAlertApnsPushes,
   stopCaregiverAlertRepeats,
 } = require("../caregiver-apns");
-const { requireCaregiverAccess, sanitizeText, sanitizeSealedOrText } = require("./access");
+const {
+  getCaregiverCryptoSettings,
+  requireCaregiverAccess,
+  sanitizeText,
+  sanitizeSealedOrText,
+} = require("./access");
 const { formatLastUnreadCaregiverMessage } = require("./messages");
 const { enforceRateLimit } = require("./rateLimit");
 const {
@@ -110,6 +115,7 @@ function registerCaregiverAlertRoutes(app) {
     res.json({
       success: true,
       alerts,
+      sealedWrites: getCaregiverCryptoSettings().sealedWrites,
     });
   });
 
@@ -178,6 +184,7 @@ function registerCaregiverAlertRoutes(app) {
       apnsPushDeliveredTo: apnsPushResult.deliveredTo,
       apnsPushTokenCount: apnsPushResult.tokenCount,
       apnsPushConfigured: apnsPushResult.configured,
+      sealedWrites: getCaregiverCryptoSettings().sealedWrites,
     });
   });
 

@@ -10,7 +10,7 @@ import {
   markCaregiverMessagesRead as markCaregiverMessagesReadInStorage,
   mergeCaregiverMessagesIntoStorage,
 } from "./caregiverMessages";
-import { openCaregiverMessages } from "./caregiverCrypto";
+import { appendCaregiverAccessProof, openCaregiverMessages } from "./caregiverCrypto";
 
 type UseCaregiverMessageStreamsOptions = {
   caregiverAlertTargets: CaregiverAlertTarget[];
@@ -19,16 +19,10 @@ type UseCaregiverMessageStreamsOptions = {
   page: string;
 };
 
-function appendCaregiverAccessKey(url: URL, accessKey?: string) {
-  if (accessKey) {
-    url.searchParams.set("key", accessKey);
-  }
-}
-
 function buildCaregiverMessageStreamUrl(channel: string, accessKey?: string) {
   const url = new URL("/api/caregiver-messages/stream", API_BASE);
   url.searchParams.set("channel", channel);
-  appendCaregiverAccessKey(url, accessKey);
+  appendCaregiverAccessProof(url, channel, accessKey);
   url.searchParams.set("role", "user");
   return url.href;
 }

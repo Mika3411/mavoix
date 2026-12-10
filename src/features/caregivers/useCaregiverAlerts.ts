@@ -6,6 +6,12 @@ import { useCaregiverPedalRouting } from "./useCaregiverPedalRouting";
 import { pedalSnapshot } from "./pedalPairing";
 import { usePedalPairing } from "./usePedalPairing";
 import { API_BASE, getCaregiverNetworkErrorMessage } from "../../services/config";
+import {
+  caregiverAccessFields,
+  refreshCaregiverCryptoSettings,
+  rememberCaregiverSealedWrites,
+  sealForCaregiver,
+} from "./caregiverCrypto";
 import type { DownloadDevice } from "../updates/downloadDevice";
 import type {
   CaregiverAlertTarget,
@@ -98,6 +104,8 @@ export default function useCaregiverAlerts({
     return machine;
   });
   const alarm=useRef(alarmMachine);
+  // Learn once per start whether the server wants encrypted writes.
+  useEffect(()=>{void refreshCaregiverCryptoSettings(API_BASE);},[]);
   const [blockedUntil,setBlockedUntil]=useState(alarmMachine.blockedUntil);
   const [,refreshAlarm]=useState(0);
   useEffect(()=>{
@@ -309,20 +317,26 @@ export default function useCaregiverAlerts({
       setCaregiverAlertSending(true);
 
       await alarm.current.click(key,async()=>{
+      const { channel, accessKey } = target;
       const response = await fetch(`${API_BASE}/api/caregiver-alert`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
         },
         body: JSON.stringify({
-          channel: target.channel,
-          accessKey: target.accessKey || "",
-          profileName: currentProfile?.firstName || currentProfile?.name || "",
-          message: "J'ai besoin de mon aidant.",
+          channel,
+          ...caregiverAccessFields(channel, accessKey),
+          profileName: await sealForCaregiver(
+            channel,
+            accessKey,
+            currentProfile?.firstName || currentProfile?.name || ""
+          ),
+          message: await sealForCaregiver(channel, accessKey, "J'ai besoin de mon aidant."),
         }),
         signal: AbortSignal.timeout(20000),
       });
       const data = await response.json().catch(() => ({}));
+      rememberCaregiverSealedWrites(data);
 
       if (!response.ok) {
         throw new Error(getCaregiverAlertErrorMessage(response, data));
@@ -341,7 +355,7 @@ export default function useCaregiverAlerts({
       },async(id)=>{
         const response=await fetch(`${API_BASE}/api/caregiver-alert/finish`,{
           method:"POST",headers:{"Content-Type":"application/json"},
-          body:JSON.stringify({channel:target.channel,accessKey:target.accessKey||"",id}),
+          body:JSON.stringify({channel:target.channel,...caregiverAccessFields(target.channel,target.accessKey),id}),
           signal:AbortSignal.timeout(20000),
         });
         const data=await response.json();

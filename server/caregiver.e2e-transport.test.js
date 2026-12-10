@@ -145,3 +145,49 @@ describe("sealed values", () => {
     });
   });
 });
+
+describe("encrypted writing switch (step « écrire chiffré »)", () => {
+  async function withSwitch(value, callback) {
+    const previous = process.env.CAREGIVER_SEALED_WRITES;
+    if (value === undefined) delete process.env.CAREGIVER_SEALED_WRITES;
+    else process.env.CAREGIVER_SEALED_WRITES = value;
+    try {
+      return await callback();
+    } finally {
+      if (previous === undefined) delete process.env.CAREGIVER_SEALED_WRITES;
+      else process.env.CAREGIVER_SEALED_WRITES = previous;
+    }
+  }
+
+  it("is off by default, so apps keep writing plain text", async () => {
+    await withSwitch(undefined, () =>
+      withServer(async (baseUrl) => {
+        const response = await fetch(`${baseUrl}/api/caregiver-crypto`);
+        expect(await response.json()).toEqual({ accessProof: true, sealedWrites: false });
+      })
+    );
+  });
+
+  it("is told to the apps once turned on, also in message and alarm replies", async () => {
+    await withSwitch("1", () =>
+      withServer(async (baseUrl) => {
+        const settings = await (await fetch(`${baseUrl}/api/caregiver-crypto`)).json();
+        expect(settings.sealedWrites).toBe(true);
+
+        const channel = uniqueChannel();
+        const accessProof = proofFor(channel, ACCESS_KEY);
+        const message = await fetch(`${baseUrl}/api/caregiver-messages`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ channel, accessProof, senderRole: "user", senderName: SEALED, message: SEALED }),
+        });
+        expect((await message.json()).sealedWrites).toBe(true);
+
+        const latest = await fetch(
+          `${baseUrl}/api/caregiver-alert/latest?channel=${channel}&proof=${accessProof}`
+        );
+        expect((await latest.json()).sealedWrites).toBe(true);
+      })
+    );
+  });
+});

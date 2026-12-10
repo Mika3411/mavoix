@@ -9,6 +9,7 @@ const {
   isSealedText,
   requireCaregiverAccess,
   sanitizeSealedOrText,
+  getCaregiverCryptoSettings,
   sanitizeText,
 } = require("./access");
 
@@ -221,6 +222,7 @@ function registerCaregiverMessageRoutes(app) {
         "caregiver"
       ),
       message: payload,
+      sealedWrites: getCaregiverCryptoSettings().sealedWrites,
     });
   });
 

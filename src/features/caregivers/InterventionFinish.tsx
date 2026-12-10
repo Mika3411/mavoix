@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { API_BASE } from "../../services/config";
 import type { CaregiverAlertTarget } from "../../shared/types";
+import { caregiverAccessFields } from "./caregiverCrypto";
 
 type Alert = {id:string;createdAt:string;endedAt?:string|null};
 export default function InterventionFinish({target}:{target:CaregiverAlertTarget|null}) {
@@ -11,7 +12,7 @@ export default function InterventionFinish({target}:{target:CaregiverAlertTarget
   async function request(action:string,id?:string) {
     const response=await fetch(`${API_BASE}/api/caregiver-alert/${action}`,{
       method:"POST",headers:{"Content-Type":"application/json"},
-      body:JSON.stringify({channel:target?.channel,accessKey:target?.accessKey||"",id}),
+      body:JSON.stringify({channel:target?.channel,...caregiverAccessFields(target?.channel||"",target?.accessKey),id}),
       signal:AbortSignal.timeout(20000),
     });
     const data=await response.json();

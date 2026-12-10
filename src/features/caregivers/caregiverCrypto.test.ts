@@ -1,7 +1,14 @@
 import { createHash } from "node:crypto";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  appendCaregiverAccessProof,
+  caregiverAccessFields,
+  caregiverAccessProof,
   getCaregiverAccessProof,
+  getCaregiverSealedWrites,
+  rememberCaregiverSealedWrites,
+  sealForCaregiver,
+  sha256Sync,
   getCaregiverKeys,
   isSealedText,
   openCaregiverMessages,
@@ -92,5 +99,72 @@ describe("caregiver end-to-end encryption", () => {
   it("returns the same array when nothing is sealed", async () => {
     const messages = [{ id: "1", message: "En clair", senderName: "Paul" }];
     expect(await openCaregiverMessages("c", "k", messages)).toBe(messages);
+  });
+});
+
+describe("caregiver writes (step « écrire chiffré »)", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  function stubStorage() {
+    const store = new Map<string, string>();
+    vi.stubGlobal("window", {
+      localStorage: {
+        getItem: (key: string) => store.get(key) ?? null,
+        setItem: (key: string, value: string) => void store.set(key, value),
+      },
+    });
+  }
+
+  it("computes SHA-256 like Node for every padding length", () => {
+    for (let length = 0; length < 200; length++) {
+      const data = new Uint8Array(length).map((_, i) => (i * 31 + length) & 255);
+      expect(Buffer.from(sha256Sync(data)).toString("hex")).toBe(
+        createHash("sha256").update(data).digest("hex")
+      );
+    }
+  });
+
+  it("sends the proof, never the key", () => {
+    expect(caregiverAccessProof(VECTOR.channel, VECTOR.accessKey)).toBe(VECTOR.proof);
+    const fields = caregiverAccessFields(VECTOR.channel, VECTOR.accessKey);
+    expect(fields).toEqual({ accessProof: VECTOR.proof });
+    expect(JSON.stringify(fields)).not.toContain(VECTOR.accessKey);
+
+    const url = new URL("https://exemple.test/api/caregiver-messages/stream");
+    appendCaregiverAccessProof(url, VECTOR.channel, VECTOR.accessKey);
+    expect(url.searchParams.get("proof")).toBe(VECTOR.proof);
+    expect(url.href).not.toContain(VECTOR.accessKey);
+  });
+
+  it("sends nothing for an old link without a key", () => {
+    expect(caregiverAccessFields(VECTOR.channel, "")).toEqual({});
+  });
+
+  it("writes plain text until the server turns encryption on", async () => {
+    stubStorage();
+    expect(getCaregiverSealedWrites()).toBe(false);
+    expect(await sealForCaregiver(VECTOR.channel, VECTOR.accessKey, VECTOR.text)).toBe(VECTOR.text);
+
+    rememberCaregiverSealedWrites({ success: true, sealedWrites: true });
+    expect(getCaregiverSealedWrites()).toBe(true);
+    const sealed = await sealForCaregiver(VECTOR.channel, VECTOR.accessKey, VECTOR.text);
+    expect(isSealedText(sealed)).toBe(true);
+    const keys = await getCaregiverKeys(VECTOR.channel, VECTOR.accessKey);
+    expect(await openCaregiverText(keys, sealed)).toBe(VECTOR.text);
+
+    rememberCaregiverSealedWrites({ success: true });
+    expect(getCaregiverSealedWrites()).toBe(true);
+    rememberCaregiverSealedWrites({ sealedWrites: false });
+    expect(getCaregiverSealedWrites()).toBe(false);
+  });
+
+  it("keeps plain text when the link has no key, so the call still goes", async () => {
+    stubStorage();
+    rememberCaregiverSealedWrites({ sealedWrites: true });
+    expect(await sealForCaregiver(VECTOR.channel, "", "J'ai besoin de mon aidant.")).toBe(
+      "J'ai besoin de mon aidant."
+    );
   });
 });
