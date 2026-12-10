@@ -138,7 +138,9 @@ final class AppModel: ObservableObject {
         for link in links where streams[link.id] == nil {
             guard var components = URLComponents(string: link.apiBase + "/api/caregiver-messages/stream") else { continue }
             var items = [URLQueryItem(name: "role", value: "caregiver"), URLQueryItem(name: "channel", value: link.channel)]
-            if !link.accessKey.isEmpty { items.append(URLQueryItem(name: "key", value: link.accessKey)) }
+            if let proof = CaregiverCrypto.accessProofOrNil(channel: link.channel, accessKey: link.accessKey) {
+                items.append(URLQueryItem(name: "proof", value: proof))
+            }
             components.queryItems = items
             guard let url = components.url else { continue }
             let linkId = link.id
@@ -160,7 +162,9 @@ final class AppModel: ObservableObject {
 
     private func handle(event: String, data: String, linkId: String) {
         guard let link = links.first(where: { $0.id == linkId }) else { return }
-        let json = (try? JSONSerialization.jsonObject(with: Data(data.utf8))) as? [String: Any] ?? [:]
+        let raw = (try? JSONSerialization.jsonObject(with: Data(data.utf8))) as? [String: Any] ?? [:]
+        // Encrypted names and messages ("mvc1:...") are opened with this link's key.
+        let json = CaregiverCrypto.openAll(raw, channel: link.channel, accessKey: link.accessKey) as? [String: Any] ?? raw
         switch event {
         case "caregiver-message-history":
             let items = (json["messages"] as? [[String: Any]] ?? []).compactMap { MessageItem(json: $0, linkId: linkId) }

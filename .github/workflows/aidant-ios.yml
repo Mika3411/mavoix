@@ -33,6 +33,11 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: Check encryption (vector shared with Android, Ma Voix and Windows)
+        run: |
+          swiftc ios-aidant/Sources/CaregiverCrypto.swift ios-aidant/Checks/main.swift -o crypto-check
+          ./crypto-check
+
       - name: Generate Xcode project
         run: |
           brew install xcodegen

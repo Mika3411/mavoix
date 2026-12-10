@@ -25,7 +25,10 @@ enum AidantAPI {
         request.setValue("application/json; charset=utf-8", forHTTPHeaderField: "Content-Type")
         var payload = body
         payload["channel"] = link.channel
-        if !link.accessKey.isEmpty { payload["accessKey"] = link.accessKey }
+        // The proof replaces the key: the server never sees the key that opens the messages.
+        if let proof = CaregiverCrypto.accessProofOrNil(channel: link.channel, accessKey: link.accessKey) {
+            payload["accessProof"] = proof
+        }
         request.httpBody = try JSONSerialization.data(withJSONObject: payload)
         let (data, response) = try await URLSession.shared.data(for: request)
         let status = (response as? HTTPURLResponse)?.statusCode ?? 0
@@ -34,7 +37,8 @@ enum AidantAPI {
             let message = json["details"] as? String ?? json["error"] as? String ?? "Erreur serveur (\(status))."
             throw APIError(message: message)
         }
-        return json
+        CaregiverCrypto.remember(reply: json)
+        return CaregiverCrypto.openAll(json, channel: link.channel, accessKey: link.accessKey) as? [String: Any] ?? json
     }
 
     static func registerPushToken(_ token: String, for link: PatientLink) async throws {
@@ -63,8 +67,8 @@ enum AidantAPI {
     static func sendMessage(_ text: String, senderName: String, to link: PatientLink) async throws -> [String: Any] {
         try await post(link, path: "/api/caregiver-messages", body: [
             "senderRole": "caregiver",
-            "senderName": senderName,
-            "message": text,
+            "senderName": CaregiverCrypto.sealIfAllowed(senderName, channel: link.channel, accessKey: link.accessKey),
+            "message": CaregiverCrypto.sealIfAllowed(text, channel: link.channel, accessKey: link.accessKey),
         ])
     }
 
