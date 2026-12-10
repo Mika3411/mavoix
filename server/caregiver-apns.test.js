@@ -206,3 +206,29 @@ describe("APNs for Ma Voix Aidant iPhone", () => {
     }
   });
 });
+
+describe("Apple notifications and encrypted texts", () => {
+  const sealed = "mvc1:AQABAgMEBQYHCAkKCwwNDg9HS23YkHItMH37qKA5N9uZ";
+
+  it("never shows an encrypted alert on the lock screen", () => {
+    const payload = apns.buildAlertPayload("canal:key:x", {
+      profileName: sealed,
+      message: sealed,
+      lastUnreadMessage: sealed,
+    });
+    const text = JSON.stringify(payload);
+    expect(text).not.toContain("mvc1:");
+    expect(payload.aps.alert.title).toBe("Appel Ma Voix");
+    expect(payload.aps.alert.body).toBe("J'ai besoin de mon aidant.");
+  });
+
+  it("never shows an encrypted message on the lock screen", () => {
+    const payload = apns.buildMessagePayload("canal:key:x", {
+      senderName: sealed,
+      message: sealed,
+    });
+    expect(JSON.stringify(payload)).not.toContain("mvc1:");
+    expect(payload.aps.alert.title).toBe("Message de Patient");
+    expect(payload.aps.alert.body).toBe("Nouveau message");
+  });
+});

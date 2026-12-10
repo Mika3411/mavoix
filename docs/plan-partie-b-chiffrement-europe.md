@@ -53,7 +53,8 @@ Il y a 13 personnes reliées aujourd'hui. Une appli pas encore mise à jour doit
 
 **Trouvé en route, à traiter avant l'étape 3 :**
 - **Liaison des pédales** (`src/features/caregivers/pedalPairing.ts`, table `pedal_pairing_profiles`) : Ma Voix envoie à Supabase la liste des aidants de la pédale **avec leurs clés secrètes en clair**. Tant que c'est le cas, le chiffrement ne protège pas ces liens. Il faut chiffrer cette liste (comme la liaison des appareils) ou passer les pédales sur le code unique, qui est déjà chiffré.
-- **Page web d'alerte** (`/aidant-alerte`, servie par `server/index.js`) : les aidants sans l'appli reçoivent les appels dans le navigateur. Elle devra aussi savoir déchiffrer.
+- **Notifications iPhone** (`server/caregiver-apns.js`, arrivé dans `main` le 10/12/2026) : Apple affiche le texte de la notification tel quel. Quand le nom ou le message est chiffré, le serveur met le texte par défaut (« Appel Ma Voix », « J'ai besoin de mon aidant. »), jamais le charabia `mvc1:`. Une appli Aidant iPhone devra elle aussi savoir déchiffrer avant l'étape 2.
+- **Page web d'alerte** (`/aidant-alerte`, servie par `server/index.js`) : les aidants sans l'appli reçoivent les appels dans le navigateur. **Décision du 10/12/2026 : on ne la fait pas évoluer.** Une page web ne sonne pas quand le téléphone ou le PC est en veille : pas assez sûre, pas pro. L'appli Ma Voix Aidant reste le seul récepteur d'alarme. À l'étape 2, une fois les appels chiffrés, cette page n'affichera plus que du charabia : la retirer à ce moment-là et dire aux aidants qui s'en servent d'installer l'appli.
 
 **Tests croisés** : un même message chiffré par Ma Voix (TypeScript) doit être lu par l'Aidant (Java), et un appel chiffré par la Pédale (C#) doit sonner sur l'Aidant. Des exemples fixes communs aux trois langages vérifient que tout le monde chiffre pareil.
 
