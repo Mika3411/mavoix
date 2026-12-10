@@ -148,7 +148,13 @@ final class MessageItem {
         link == null ? "" : link.id,
         link == null ? "Patient" : link.name,
         object.optString("senderRole", "user"),
-        object.optString("message", ""),
+        // Encrypted messages ("mvc1:...") are opened with this link's key;
+        // anything unreadable becomes a notice instead of an error.
+        CaregiverCrypto.openForLink(
+            link == null ? "" : link.channel,
+            link == null ? "" : link.accessKey,
+            object.optString("message", "")
+        ),
         object.optString("messageType", "text"),
         object.optString("createdAt", ""),
         object.optInt("deliveredTo", 0),

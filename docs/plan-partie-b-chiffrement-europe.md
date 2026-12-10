@@ -35,6 +35,7 @@ Il y a 13 personnes reliées aujourd'hui. Une appli pas encore mise à jour doit
 
 1. **Savoir lire** : le serveur accepte l'empreinte et transporte le chiffré sans y toucher ; toutes les applis apprennent à lire les messages chiffrés. Elles écrivent encore en clair et envoient encore la clé. Rien ne change pour les utilisateurs.
    - Fait le 10/12/2026 pour le serveur et Ma Voix (`server/caregiver/access.js`, `src/features/caregivers/caregiverCrypto.ts`, tests `server/caregiver.e2e-transport.test.js` et `caregiverCrypto.test.ts` avec un exemple fixe à reprendre en Java et C#).
+   - Fait le 10/12/2026 pour l'appli Aidant (`android/aidant/.../CaregiverCrypto.java`, déchiffrement dans `MessageItem.fromJson`, tests `CaregiverCryptoTest.java`). L'alarme de l'Aidant ne lit pas le contenu des appels (elle sonne avec le nom choisi par l'aidant) : le chiffrement ne peut donc pas l'empêcher de sonner.
    - Les applis n'envoient l'empreinte à la place de la clé qu'à l'étape 2, une fois le nouveau serveur en ligne : un ancien serveur ne comprendrait pas l'empreinte et l'appel partirait dans le mauvais canal.
 2. **Écrire chiffré** : quand tout le monde a la mise à jour (un message prévient les 13 utilisateurs), les applis envoient l'empreinte au lieu de la clé, et envoient chiffré.
 3. **Verrouiller** : le serveur refuse le texte en clair et les clés entières. À partir de là, le serveur ne voit plus rien.
