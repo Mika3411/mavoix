@@ -100,4 +100,44 @@ public class CaregiverCryptoTest {
     object.put("message", SEALED);
     assertEquals(CaregiverCrypto.UNREADABLE_TEXT, MessageItem.fromJson(object, null).message);
   }
+
+  // Step "écrire chiffré".
+
+  @Test
+  public void sendsTheProofNeverTheKey() {
+    assertEquals("&proof=" + PROOF, CaregiverCrypto.accessProofQuery(CHANNEL, ACCESS_KEY));
+    assertEquals("\"accessProof\":\"" + PROOF + "\",",
+        CaregiverCrypto.accessProofJsonField(CHANNEL, ACCESS_KEY));
+    assertFalse(CaregiverCrypto.accessProofQuery(CHANNEL, ACCESS_KEY).contains(ACCESS_KEY));
+  }
+
+  @Test
+  public void sendsNothingForAnOldLinkWithoutKey() {
+    assertEquals("", CaregiverCrypto.accessProofQuery(CHANNEL, ""));
+    assertEquals("", CaregiverCrypto.accessProofJsonField(CHANNEL, null));
+  }
+
+  @Test
+  public void readsTheServerSwitch() throws Exception {
+    assertEquals(Boolean.TRUE, CaregiverCrypto.sealedWritesFrom(new JSONObject("{\"sealedWrites\":true}")));
+    assertEquals(Boolean.FALSE, CaregiverCrypto.sealedWritesFrom(new JSONObject("{\"sealedWrites\":false}")));
+    assertNull(CaregiverCrypto.sealedWritesFrom(new JSONObject("{\"success\":true}")));
+    assertNull(CaregiverCrypto.sealedWritesFrom(null));
+  }
+
+  @Test
+  public void writesPlainTextUntilTheServerSaysSo() throws Exception {
+    assertEquals(TEXT, CaregiverCrypto.sealForLink(false, CHANNEL, ACCESS_KEY, TEXT));
+
+    String sealed = CaregiverCrypto.sealForLink(true, CHANNEL, ACCESS_KEY, TEXT);
+    assertTrue(CaregiverCrypto.isSealed(sealed));
+    assertEquals(TEXT, CaregiverCrypto.open(CaregiverCrypto.deriveKey(CHANNEL, ACCESS_KEY), sealed));
+  }
+
+  @Test
+  public void keepsPlainTextWithoutKeySoTheCallStillGoes() {
+    assertEquals("J'ai besoin de mon aidant.",
+        CaregiverCrypto.sealForLink(true, CHANNEL, "", "J'ai besoin de mon aidant."));
+    assertEquals("", CaregiverCrypto.sealForLink(true, CHANNEL, ACCESS_KEY, null));
+  }
 }

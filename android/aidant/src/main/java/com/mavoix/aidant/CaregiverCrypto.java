@@ -5,6 +5,8 @@ import java.security.MessageDigest;
 import java.security.SecureRandom;
 import java.util.Arrays;
 
+import org.json.JSONObject;
+
 import javax.crypto.Cipher;
 import javax.crypto.Mac;
 import javax.crypto.spec.IvParameterSpec;
@@ -87,6 +89,52 @@ final class CaregiverCrypto {
       return new String(cipher.doFinal(body, 17, body.length - 17), StandardCharsets.UTF_8);
     } catch (Exception ignored) {
       return null;
+    }
+  }
+
+  /** The proof for a link, or "" for an old link without a key; never throws. */
+  static String accessProofOrEmpty(String channel, String accessKey) {
+    if (channel == null || channel.isEmpty() || accessKey == null || accessKey.isEmpty()) return "";
+    try {
+      return accessProof(channel, accessKey);
+    } catch (Exception ignored) {
+      return "";
+    }
+  }
+
+  /** JSON field proving access, with its trailing comma, or "" without a key. */
+  static String accessProofJsonField(String channel, String accessKey) {
+    String proof = accessProofOrEmpty(channel, accessKey);
+    return proof.isEmpty() ? "" : "\"accessProof\":\"" + proof + "\",";
+  }
+
+  /** Query parameter proving access, or "" without a key. */
+  static String accessProofQuery(String channel, String accessKey) {
+    String proof = accessProofOrEmpty(channel, accessKey);
+    return proof.isEmpty() ? "" : "&proof=" + proof;
+  }
+
+  // Step "écrire chiffré": the app encrypts what it sends only once the server
+  // says every caregiver app can read it (CAREGIVER_SEALED_WRITES on the server).
+  static final String PREF_SEALED_WRITES = "caregiverSealedWrites";
+
+  /** The server's answer in a reply, or null when the reply does not say. */
+  static Boolean sealedWritesFrom(JSONObject response) {
+    if (response == null) return null;
+    Object value = response.opt("sealedWrites");
+    return value instanceof Boolean ? (Boolean) value : null;
+  }
+
+  /** Sealed text when allowed, plain text otherwise: a call is never lost. */
+  static String sealForLink(boolean sealedWrites, String channel, String accessKey, String text) {
+    if (!sealedWrites || text == null || text.isEmpty()
+        || channel == null || channel.isEmpty() || accessKey == null || accessKey.isEmpty()) {
+      return text == null ? "" : text;
+    }
+    try {
+      return seal(deriveKey(channel, accessKey), text);
+    } catch (Exception ignored) {
+      return text;
     }
   }
 

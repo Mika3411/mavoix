@@ -43,7 +43,7 @@ public class AidantMessageUtilsTest {
   }
 
   @Test
-  public void encodesCaregiverAccessKeyQuery() throws Exception {
+  public void sendsTheAccessProofInsteadOfTheKey() throws Exception {
     PatientLinkStore.Link link = new PatientLinkStore.Link(
         "id-1",
         "Alice",
@@ -52,10 +52,11 @@ public class AidantMessageUtilsTest {
         "caregiverAccessKey_123456"
     );
 
+    // sha256("channel_12345.caregiverAccessKey_123456") in base64url, computed with Node.
     assertEquals(
-        "&key=caregiverAccessKey_123456",
-        AidantMessageUtils.linkAccessKeyQuery(link)
+        "&proof=4JnW55-1Fhyq3vxxO8oov_OsKpv_VFSgHHSujj2DjdI",
+        AidantMessageUtils.linkAccessQuery(link)
     );
-    assertEquals("", AidantMessageUtils.linkAccessKeyQuery(null));
+    assertEquals("", AidantMessageUtils.linkAccessQuery(null));
   }
 }

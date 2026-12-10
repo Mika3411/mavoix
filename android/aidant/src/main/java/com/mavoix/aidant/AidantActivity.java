@@ -190,6 +190,7 @@ public class AidantActivity extends Activity {
     patientProfile = PatientProfileStore.readOrCreate(prefs);
     createMessageNotificationChannel();
     pedalPairing = new PedalPairingClient(prefs);
+    refreshCryptoSettings();
     pedalPairingHandler.postDelayed(pedalPairingSync, 30000);
     textToSpeech = new TextToSpeech(this, status -> {
       textToSpeechReady = status == TextToSpeech.SUCCESS;
@@ -2442,7 +2443,7 @@ public class AidantActivity extends Activity {
             + URLEncoder.encode(role, "UTF-8")
             + "&channel="
             + URLEncoder.encode(link.channel, "UTF-8")
-            + AidantMessageUtils.linkAccessKeyQuery(link);
+            + AidantMessageUtils.linkAccessQuery(link);
         nextConnection = (HttpURLConnection) new URL(streamUrl).openConnection();
         synchronized (messageConnections) {
           messageConnections.put(link.id, nextConnection);
@@ -2752,7 +2753,7 @@ public class AidantActivity extends Activity {
       String roleField = "read".equals(receiptType) ? "readerRole" : "recipientRole";
       String body = "{"
           + "\"channel\":\"" + AidantMessageUtils.escapeJson(link.channel) + "\","
-          + "\"accessKey\":\"" + AidantMessageUtils.escapeJson(link.accessKey) + "\","
+          + CaregiverCrypto.accessProofJsonField(link.channel, link.accessKey)
           + "\"" + roleField + "\":\"" + AidantMessageUtils.escapeJson(role) + "\","
           + "\"messageIds\":" + messageIdsJson(ids)
           + "}";
@@ -2931,6 +2932,37 @@ public class AidantActivity extends Activity {
     messageExecutor.execute(() -> postMessage(link, message, "user", patientProfile.displayName()));
   }
 
+  private boolean sealedWrites() {
+    return prefs != null && prefs.getBoolean(CaregiverCrypto.PREF_SEALED_WRITES, false);
+  }
+
+  private void rememberSealedWrites(JSONObject response) {
+    Boolean value = CaregiverCrypto.sealedWritesFrom(response);
+    if (value != null && prefs != null) {
+      prefs.edit().putBoolean(CaregiverCrypto.PREF_SEALED_WRITES, value).apply();
+    }
+  }
+
+  /** Learns once per start whether the server wants encrypted writes. */
+  private void refreshCryptoSettings() {
+    messageExecutor.execute(() -> {
+      HttpURLConnection connection = null;
+      try {
+        connection = (HttpURLConnection) new URL(
+            AlertContract.DEFAULT_API_BASE + "/api/caregiver-crypto").openConnection();
+        connection.setConnectTimeout(15000);
+        connection.setReadTimeout(15000);
+        if (connection.getResponseCode() == 200) {
+          rememberSealedWrites(new JSONObject(AidantMessageUtils.readStream(connection.getInputStream())));
+        }
+      } catch (Exception ignored) {
+        // The answer of the next message or call will tell it.
+      } finally {
+        if (connection != null) connection.disconnect();
+      }
+    });
+  }
+
   private void postMessage(PatientLinkStore.Link link, String message, String senderRole, String senderName) {
     HttpURLConnection postConnection = null;
     try {
@@ -2942,12 +2974,15 @@ public class AidantActivity extends Activity {
       postConnection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
       postConnection.setDoOutput(true);
 
+      boolean sealed = sealedWrites();
       String body = "{"
           + "\"channel\":\"" + AidantMessageUtils.escapeJson(link.channel) + "\","
-          + "\"accessKey\":\"" + AidantMessageUtils.escapeJson(link.accessKey) + "\","
+          + CaregiverCrypto.accessProofJsonField(link.channel, link.accessKey)
           + "\"senderRole\":\"" + AidantMessageUtils.escapeJson(senderRole) + "\","
-          + "\"senderName\":\"" + AidantMessageUtils.escapeJson(senderName) + "\","
-          + "\"message\":\"" + AidantMessageUtils.escapeJson(message) + "\""
+          + "\"senderName\":\"" + AidantMessageUtils.escapeJson(
+              CaregiverCrypto.sealForLink(sealed, link.channel, link.accessKey, senderName)) + "\","
+          + "\"message\":\"" + AidantMessageUtils.escapeJson(
+              CaregiverCrypto.sealForLink(sealed, link.channel, link.accessKey, message)) + "\""
           + "}";
       try (OutputStream outputStream = postConnection.getOutputStream()) {
         outputStream.write(body.getBytes(StandardCharsets.UTF_8));
@@ -2964,6 +2999,7 @@ public class AidantActivity extends Activity {
       }
 
       JSONObject responseObject = new JSONObject(response);
+      rememberSealedWrites(responseObject);
       int deliveredTo = responseObject.optInt("deliveredTo", 0);
       JSONObject payload = responseObject.optJSONObject("message");
       if (payload != null && !payload.has("deliveredTo")) {
@@ -3036,11 +3072,14 @@ public class AidantActivity extends Activity {
       postConnection.setRequestProperty("Content-Type", "application/json; charset=utf-8");
       postConnection.setDoOutput(true);
 
+      boolean sealed = sealedWrites();
       String body = "{"
           + "\"channel\":\"" + AidantMessageUtils.escapeJson(profile.channel) + "\","
-          + "\"accessKey\":\"" + AidantMessageUtils.escapeJson(profile.accessKey) + "\","
-          + "\"profileName\":\"" + AidantMessageUtils.escapeJson(profile.displayName()) + "\","
-          + "\"message\":\"J'ai besoin de mon aidant.\""
+          + CaregiverCrypto.accessProofJsonField(profile.channel, profile.accessKey)
+          + "\"profileName\":\"" + AidantMessageUtils.escapeJson(CaregiverCrypto.sealForLink(
+              sealed, profile.channel, profile.accessKey, profile.displayName())) + "\","
+          + "\"message\":\"" + AidantMessageUtils.escapeJson(CaregiverCrypto.sealForLink(
+              sealed, profile.channel, profile.accessKey, "J'ai besoin de mon aidant.")) + "\""
           + "}";
       try (OutputStream outputStream = postConnection.getOutputStream()) {
         outputStream.write(body.getBytes(StandardCharsets.UTF_8));
@@ -3057,6 +3096,7 @@ public class AidantActivity extends Activity {
       }
 
       JSONObject payload = new JSONObject(response);
+      rememberSealedWrites(payload);
       int deliveredTo = payload.optInt("deliveredTo", 0);
       runOnUiThread(() -> {
         patientAlertSending = false;

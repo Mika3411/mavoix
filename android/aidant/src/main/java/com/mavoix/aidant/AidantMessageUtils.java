@@ -3,17 +3,15 @@ package com.mavoix.aidant;
 import java.io.BufferedReader;
 import java.io.InputStream;
 import java.io.InputStreamReader;
-import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 
 final class AidantMessageUtils {
   private AidantMessageUtils() {}
 
-  static String linkAccessKeyQuery(PatientLinkStore.Link link) throws Exception {
-    if (link == null || link.accessKey.isEmpty()) {
-      return "";
-    }
-    return "&key=" + URLEncoder.encode(link.accessKey, "UTF-8");
+  /** Proves access to the link with its proof: the key never leaves the phone. */
+  static String linkAccessQuery(PatientLinkStore.Link link) {
+    if (link == null) return "";
+    return CaregiverCrypto.accessProofQuery(link.channel, link.accessKey);
   }
 
   static String readStream(InputStream stream) throws Exception {

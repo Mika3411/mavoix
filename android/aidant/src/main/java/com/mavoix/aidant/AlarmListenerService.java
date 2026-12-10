@@ -437,11 +437,8 @@ public class AlarmListenerService extends Service {
     }
   }
 
-  private String linkAccessKeyQuery(PatientLinkStore.Link link) throws Exception {
-    if (link == null || link.accessKey.isEmpty()) {
-      return "";
-    }
-    return "&key=" + URLEncoder.encode(link.accessKey, "UTF-8");
+  private String linkAccessKeyQuery(PatientLinkStore.Link link) {
+    return AidantMessageUtils.linkAccessQuery(link);
   }
 
   @Override
