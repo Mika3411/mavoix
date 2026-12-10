@@ -5,7 +5,18 @@ const {
   markCaregiverMessagesRead,
   saveCaregiverMessage,
 } = require("../caregiver-store");
-const { requireCaregiverAccess, sanitizeText } = require("./access");
+const {
+  isSealedText,
+  requireCaregiverAccess,
+  sanitizeSealedOrText,
+  sanitizeText,
+} = require("./access");
+
+// Sealed (end-to-end encrypted) values are longer than the text they hide.
+const MESSAGE_MAX_LENGTH = 600;
+const MESSAGE_SEALED_MAX_LENGTH = 4096;
+const NAME_MAX_LENGTH = 80;
+const NAME_SEALED_MAX_LENGTH = 1024;
 const { enforceRateLimit } = require("./rateLimit");
 const { sendCaregiverMessageApnsPushes } = require("../caregiver-apns");
 const {
@@ -51,6 +62,10 @@ async function getLatestUserCaregiverMessage(channel) {
     const item = history[index];
     if (!item || item.senderRole === "caregiver") continue;
 
+    // The server cannot summarise an encrypted message: the caregiver app
+    // shows it from its own decrypted history instead.
+    if (isSealedText(item.message) || isSealedText(item.senderName)) return null;
+
     const message =
       item.messageType === "audio"
         ? "Audio recu"
@@ -70,6 +85,7 @@ async function getLatestUserCaregiverMessage(channel) {
 }
 
 async function formatLastUnreadCaregiverMessage(channel, profileName) {
+  if (isSealedText(profileName)) return "";
   const latestMessage = await getLatestUserCaregiverMessage(channel);
   if (!latestMessage) return "";
 
@@ -150,7 +166,11 @@ function registerCaregiverMessageRoutes(app) {
     }
 
     const messageType = sanitizeMessageType(req.body?.messageType);
-    const messageText = sanitizeText(req.body?.message, 600);
+    const messageText = sanitizeSealedOrText(
+      req.body?.message,
+      MESSAGE_MAX_LENGTH,
+      MESSAGE_SEALED_MAX_LENGTH
+    );
 
     if (!messageText) {
       res.status(400).json({
@@ -169,7 +189,11 @@ function registerCaregiverMessageRoutes(app) {
       channel: access.channel,
       createdAt: new Date().toISOString(),
       senderRole,
-      senderName: sanitizeText(req.body?.senderName, 80),
+      senderName: sanitizeSealedOrText(
+        req.body?.senderName,
+        NAME_MAX_LENGTH,
+        NAME_SEALED_MAX_LENGTH
+      ),
       message: messageText,
       messageType,
     };

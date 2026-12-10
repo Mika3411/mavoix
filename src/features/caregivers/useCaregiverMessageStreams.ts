@@ -10,6 +10,7 @@ import {
   markCaregiverMessagesRead as markCaregiverMessagesReadInStorage,
   mergeCaregiverMessagesIntoStorage,
 } from "./caregiverMessages";
+import { openCaregiverMessages } from "./caregiverCrypto";
 
 type UseCaregiverMessageStreamsOptions = {
   caregiverAlertTargets: CaregiverAlertTarget[];
@@ -158,24 +159,32 @@ export default function useCaregiverMessageStreams({
             const messages = Array.isArray(payload.messages)
               ? (payload.messages as CaregiverMessage[])
               : [];
-            mergeCaregiverMessagesIntoStorage(
-              caregiverMessageStorageKey,
-              target.channel,
-              messages
+            void openCaregiverMessages(target.channel, target.accessKey, messages).then(
+              (opened) => {
+                mergeCaregiverMessagesIntoStorage(
+                  caregiverMessageStorageKey,
+                  target.channel,
+                  opened
+                );
+                syncUnreadCount();
+              }
             );
-            syncUnreadCount();
           } catch {}
         });
 
         source.addEventListener("caregiver-message", (event) => {
           try {
             const payload = JSON.parse((event as MessageEvent).data || "{}");
-            mergeCaregiverMessagesIntoStorage(
-              caregiverMessageStorageKey,
-              target.channel,
-              [payload as CaregiverMessage]
-            );
-            syncUnreadCount();
+            void openCaregiverMessages(target.channel, target.accessKey, [
+              payload as CaregiverMessage,
+            ]).then((opened) => {
+              mergeCaregiverMessagesIntoStorage(
+                caregiverMessageStorageKey,
+                target.channel,
+                opened
+              );
+              syncUnreadCount();
+            });
           } catch {}
         });
 

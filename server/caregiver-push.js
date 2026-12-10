@@ -1,5 +1,6 @@
 const { createPrivateKey, sign } = require("crypto");
 const { httpsRequestText, supabaseRestRequest } = require("./supabase-rest");
+const { sanitizeSealedOrText } = require("./caregiver/access");
 
 const caregiverFcmTokens = new Map();
 const FCM_TOKEN_TTL_MS = 50 * 60 * 1000;
@@ -302,7 +303,7 @@ async function createFcmAccessToken() {
 }
 
 function buildCaregiverAlertFcmPayload(record, channel, payload) {
-  const profileName = sanitizeText(payload?.profileName, 80);
+  const profileName = sanitizeSealedOrText(payload?.profileName, 80, 1024);
   const lastUnreadMessage = sanitizeText(payload?.lastUnreadMessage, 240);
   const data = {
     type: "caregiver-alert",
@@ -310,7 +311,7 @@ function buildCaregiverAlertFcmPayload(record, channel, payload) {
     alertId: payload?.id || "",
     profileName,
     message:
-      sanitizeText(payload?.message, 180) ||
+      sanitizeSealedOrText(payload?.message, 180, 2048) ||
       "J'ai besoin de mon aidant.",
   };
   if (lastUnreadMessage) {

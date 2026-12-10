@@ -9,7 +9,7 @@ const {
   sendCaregiverAlertApnsPushes,
   stopCaregiverAlertRepeats,
 } = require("../caregiver-apns");
-const { requireCaregiverAccess, sanitizeText } = require("./access");
+const { requireCaregiverAccess, sanitizeText, sanitizeSealedOrText } = require("./access");
 const { formatLastUnreadCaregiverMessage } = require("./messages");
 const { enforceRateLimit } = require("./rateLimit");
 const {
@@ -129,7 +129,7 @@ function registerCaregiverAlertRoutes(app) {
       return;
     }
 
-    const profileName = sanitizeText(req.body?.profileName, 80);
+    const profileName = sanitizeSealedOrText(req.body?.profileName, 80, 1024);
     const lastUnreadMessage = await formatLastUnreadCaregiverMessage(
       access.roomKey,
       profileName
@@ -139,7 +139,7 @@ function registerCaregiverAlertRoutes(app) {
       createdAt: new Date().toISOString(),
       profileName,
       message:
-        sanitizeText(req.body?.message, 180) ||
+        sanitizeSealedOrText(req.body?.message, 180, 2048) ||
         "J'ai besoin de mon aidant.",
       lastUnreadMessage,
     };

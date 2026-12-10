@@ -11,6 +11,7 @@
 const http2 = require("http2");
 const { createPrivateKey, sign } = require("crypto");
 const { supabaseRestRequest } = require("./supabase-rest");
+const { isSealedText } = require("./caregiver/access");
 
 const DEFAULT_BUNDLE_ID = "fr.thorez.mavoix.aidant";
 const APNS_HOSTS = {
@@ -185,14 +186,20 @@ async function getCaregiverApnsTokens(channel) {
 
 // ---------- payloads ----------
 
+// Apple affiche la notification tel quel : un texte chiffré (mvc1:) ne doit
+// jamais y apparaître, on met alors le texte par défaut.
+function readableText(value, maxLength) {
+  return isSealedText(value) ? "" : sanitizeText(value, maxLength);
+}
+
 function getPublicChannel(roomKey) {
   return String(roomKey || "").split(":")[0];
 }
 
 function buildAlertPayload(roomKey, payload, attempt = 0) {
-  const profileName = sanitizeText(payload?.profileName, 80);
-  const message = sanitizeText(payload?.message, 180) || "J'ai besoin de mon aidant.";
-  const lastUnreadMessage = sanitizeText(payload?.lastUnreadMessage, 240);
+  const profileName = readableText(payload?.profileName, 80);
+  const message = readableText(payload?.message, 180) || "J'ai besoin de mon aidant.";
+  const lastUnreadMessage = readableText(payload?.lastUnreadMessage, 240);
   const critical = isCriticalEnabled();
   const title = profileName ? `${profileName} vous appelle` : "Appel Ma Voix";
   const body = attempt > 0 ? `${message} (rappel ${attempt})` : message;
@@ -220,11 +227,11 @@ function buildAlertPayload(roomKey, payload, attempt = 0) {
 }
 
 function buildMessagePayload(roomKey, message) {
-  const senderName = sanitizeText(message?.senderName, 80) || "Patient";
+  const senderName = readableText(message?.senderName, 80) || "Patient";
   const text =
     message?.messageType === "audio"
       ? "Message audio"
-      : sanitizeText(message?.message, 220);
+      : readableText(message?.message, 220) || "Nouveau message";
   return {
     aps: {
       alert: { title: `Message de ${senderName}`, body: text },

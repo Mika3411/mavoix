@@ -5,6 +5,27 @@ function sanitizeText(value, maxLength = 140) {
   return value.trim().replace(/\s+/g, " ").slice(0, maxLength);
 }
 
+// End-to-end encrypted fields are sent as "mvc1:" + base64(linkCrypto seal).
+// The server cannot read them and relays them untouched.
+const SEALED_PREFIX = "mvc1:";
+const SEALED_PATTERN = /^mvc1:[A-Za-z0-9+/]+={0,2}$/;
+
+function isSealedText(value) {
+  return typeof value === "string" && value.startsWith(SEALED_PREFIX);
+}
+
+/** Keeps a valid sealed value as is, otherwise cleans it as plain text. */
+function sanitizeSealedOrText(value, maxPlainLength, maxSealedLength) {
+  if (typeof value !== "string") return "";
+  const trimmed = value.trim();
+  if (isSealedText(trimmed)) {
+    return trimmed.length <= maxSealedLength && SEALED_PATTERN.test(trimmed)
+      ? trimmed
+      : "";
+  }
+  return sanitizeText(trimmed, maxPlainLength);
+}
+
 function sanitizeAlertChannel(value) {
   if (typeof value !== "string") return "";
   const cleanValue = value.trim();
@@ -15,6 +36,23 @@ function sanitizeCaregiverAccessKey(value) {
   if (typeof value !== "string") return "";
   const cleanValue = value.trim();
   return /^[a-zA-Z0-9_-]{22,160}$/.test(cleanValue) ? cleanValue : "";
+}
+
+// sha256(channel + "." + accessKey) in base64url: the same digest the server
+// computes from a raw key, so old and new apps share the same room.
+function sanitizeCaregiverAccessProof(value) {
+  if (typeof value !== "string") return "";
+  const cleanValue = value.trim();
+  return /^[a-zA-Z0-9_-]{43}$/.test(cleanValue) ? cleanValue : "";
+}
+
+function getRawCaregiverAccessProof(req) {
+  return (
+    req.query?.proof ??
+    req.body?.accessProof ??
+    req.get("x-caregiver-proof") ??
+    ""
+  );
 }
 
 function getRawCaregiverAccessKey(req) {
@@ -47,12 +85,26 @@ function parseCaregiverAccess(req) {
   const hasRawAccessKey =
     typeof rawAccessKey === "string" && rawAccessKey.trim().length > 0;
   const accessKey = sanitizeCaregiverAccessKey(rawAccessKey);
+  const rawAccessProof = getRawCaregiverAccessProof(req);
+  const hasRawAccessProof =
+    typeof rawAccessProof === "string" && rawAccessProof.trim().length > 0;
+  const accessProof = sanitizeCaregiverAccessProof(rawAccessProof);
+
+  // A raw key keeps priority so behaviour is unchanged for every current app.
+  if (accessKey || hasRawAccessKey || !hasRawAccessProof) {
+    return {
+      channel,
+      accessKey,
+      invalidAccessKey: hasRawAccessKey && !accessKey,
+      roomKey: buildCaregiverRoomKey(channel, accessKey),
+    };
+  }
 
   return {
     channel,
-    accessKey,
-    invalidAccessKey: hasRawAccessKey && !accessKey,
-    roomKey: buildCaregiverRoomKey(channel, accessKey),
+    accessKey: "",
+    invalidAccessKey: !accessProof,
+    roomKey: accessProof ? `${channel}:key:${accessProof}` : channel,
   };
 }
 
@@ -79,7 +131,11 @@ function requireCaregiverAccess(req, res, details) {
 }
 
 module.exports = {
+  SEALED_PREFIX,
   buildCaregiverRoomKey,
+  isSealedText,
+  sanitizeCaregiverAccessProof,
+  sanitizeSealedOrText,
   getPublicCaregiverChannel,
   parseCaregiverAccess,
   requireCaregiverAccess,

@@ -1,6 +1,7 @@
 import React from "react";
 import { API_BASE, getCaregiverNetworkErrorMessage } from "../../services/config";
 import { getActivationSettings } from "../accessibility/activationMode";
+import { openCaregiverMessages } from "./caregiverCrypto";
 import {
   type CaregiverMessage,
   type CaregiverMessageStore,
@@ -489,22 +490,27 @@ export default function CaregiverMessagesPage(props: CaregiverMessagesPageProps)
       source.addEventListener("caregiver-message-history", (event) => {
         try {
           const payload = JSON.parse((event as MessageEvent).data || "{}");
-          updateChannelMessages(
+          void openCaregiverMessages<CaregiverMessage>(
             target.channel,
+            target.accessKey,
             Array.isArray(payload.messages) ? payload.messages : []
-          );
+          ).then((opened) => updateChannelMessages(target.channel, opened));
         } catch {}
       });
 
       source.addEventListener("caregiver-message", (event) => {
         try {
           const payload = JSON.parse((event as MessageEvent).data || "{}");
-          updateChannelMessages(target.channel, [payload]);
-          if (payload?.senderRole === "caregiver") {
-            playIncomingMessageSound();
-            void showIncomingMessageNotification(payload, target.name);
-          }
-          setStatusText("Nouveau message reçu.");
+          void openCaregiverMessages(target.channel, target.accessKey, [payload]).then(
+            ([opened]) => {
+              updateChannelMessages(target.channel, [opened]);
+              if (opened?.senderRole === "caregiver") {
+                playIncomingMessageSound();
+                void showIncomingMessageNotification(opened, target.name);
+              }
+              setStatusText("Nouveau message reçu.");
+            }
+          );
         } catch {}
       });
 
@@ -1005,7 +1011,12 @@ export default function CaregiverMessagesPage(props: CaregiverMessagesPageProps)
       }
 
       if (data?.message) {
-        updateChannelMessages(selectedCaregiver.channel, [data.message]);
+        const [sentMessage] = await openCaregiverMessages(
+          selectedCaregiver.channel,
+          selectedCaregiver.accessKey,
+          [data.message]
+        );
+        updateChannelMessages(selectedCaregiver.channel, [sentMessage]);
       }
       setText("");
       currentTextRef.current = "";
