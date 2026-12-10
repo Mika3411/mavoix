@@ -1,4 +1,5 @@
 const { createHash } = require("crypto");
+const { recordCaregiverAccess } = require("./versionStats");
 
 function sanitizeText(value, maxLength = 140) {
   if (typeof value !== "string") return "";
@@ -106,6 +107,8 @@ function parseCaregiverAccess(req) {
     return {
       channel,
       accessKey,
+      // Old apps send the raw key; a link without any key cannot tell its version.
+      mode: hasRawAccessKey ? "oldVersion" : "noKey",
       invalidAccessKey: hasRawAccessKey && !accessKey,
       roomKey: buildCaregiverRoomKey(channel, accessKey),
     };
@@ -114,6 +117,7 @@ function parseCaregiverAccess(req) {
   return {
     channel,
     accessKey: "",
+    mode: "newVersion",
     invalidAccessKey: !accessProof,
     roomKey: accessProof ? `${channel}:key:${accessProof}` : channel,
   };
@@ -138,6 +142,15 @@ function requireCaregiverAccess(req, res, details) {
     return null;
   }
 
+  try {
+    recordCaregiverAccess({
+      channel: access.channel,
+      mode: access.mode,
+      userAgent: typeof req.get === "function" ? req.get("user-agent") : "",
+    });
+  } catch {
+    // Counting must never block a call.
+  }
   return access;
 }
 
