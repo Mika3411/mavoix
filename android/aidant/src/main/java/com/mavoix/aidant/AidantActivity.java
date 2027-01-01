@@ -154,6 +154,8 @@ public class AidantActivity extends Activity {
   private TextToSpeech textToSpeech;
   private AlarmSoundPlayer.Session testSoundSession;
   private boolean textToSpeechReady;
+  private boolean textToSpeechStarting;
+  private MessageItem pendingAudioMessage;
   private boolean isRefreshingPatientUi;
   private boolean isRefreshingSoundUi;
   private boolean isRefreshingPatientAidantUi;
@@ -192,12 +194,7 @@ public class AidantActivity extends Activity {
     pedalPairing = new PedalPairingClient(prefs);
     refreshCryptoSettings();
     pedalPairingHandler.postDelayed(pedalPairingSync, 30000);
-    textToSpeech = new TextToSpeech(this, status -> {
-      textToSpeechReady = status == TextToSpeech.SUCCESS;
-      if (textToSpeechReady) {
-        textToSpeech.setLanguage(Locale.FRANCE);
-      }
-    });
+    startTextToSpeech();
     buildLayout();
     requestNotificationsIfNeeded();
     boolean openedLink = handleIntent(getIntent(), true);
@@ -3374,6 +3371,30 @@ public class AidantActivity extends Activity {
     return isPatientRole() ? "user" : "caregiver";
   }
 
+  private void startTextToSpeech() {
+    if (textToSpeech != null) {
+      textToSpeech.shutdown();
+    }
+    textToSpeechReady = false;
+    textToSpeechStarting = true;
+    textToSpeech = new TextToSpeech(this, status -> {
+      textToSpeechStarting = false;
+      textToSpeechReady = status == TextToSpeech.SUCCESS;
+      MessageItem pending = pendingAudioMessage;
+      pendingAudioMessage = null;
+      if (textToSpeechReady) {
+        int language = textToSpeech.setLanguage(Locale.FRANCE);
+        if (language == TextToSpeech.LANG_MISSING_DATA || language == TextToSpeech.LANG_NOT_SUPPORTED) {
+          // No French voice: fall back to the phone's own language rather than stay silent.
+          textToSpeech.setLanguage(Locale.getDefault());
+        }
+        if (pending != null) playAudioMessage(pending);
+      } else if (pending != null) {
+        toast("Voix indisponible. Verifiez la synthese vocale du telephone.");
+      }
+    });
+  }
+
   private void playAudioMessage(MessageItem item) {
     if (item == null || item.message.trim().isEmpty()) {
       toast("Audio indisponible.");
@@ -3381,14 +3402,17 @@ public class AidantActivity extends Activity {
     }
 
     if (textToSpeech == null || !textToSpeechReady) {
+      // Spoken as soon as the voice is ready; if it had failed, try to start it once more.
+      pendingAudioMessage = item;
       toast("Lecture audio en preparation.");
+      if (!textToSpeechStarting) startTextToSpeech();
       return;
     }
 
-    if (Build.VERSION.SDK_INT >= 21) {
-      textToSpeech.speak(item.message, TextToSpeech.QUEUE_FLUSH, null, "message-" + item.id);
-    } else {
-      textToSpeech.speak(item.message, TextToSpeech.QUEUE_FLUSH, null);
+    int result = textToSpeech.speak(
+        item.message, TextToSpeech.QUEUE_FLUSH, null, "message-" + item.id);
+    if (result == TextToSpeech.ERROR) {
+      toast("Lecture audio impossible.");
     }
   }
 
@@ -3575,6 +3599,7 @@ public class AidantActivity extends Activity {
     if (pedalPairing != null) pedalPairing.close();
     shouldListenMessages = false;
     disconnectMessages();
+    pendingAudioMessage = null;
     if (textToSpeech != null) {
       textToSpeech.stop();
       textToSpeech.shutdown();
